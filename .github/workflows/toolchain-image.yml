@@ -189,6 +189,8 @@ jobs:
       - name: Build base (no push) + docker smoke
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Base only: the provider variants are amd64 images (some start FROM amd64-only vendor bases).
+          BUILD_VARIANTS: "0"
         run: |
           set -euo pipefail
           name="$(bun packages/templates/src/pins.ts | sed -n 's/^IMAGE_NAME=//p')"
@@ -357,6 +359,7 @@ jobs:
           BUILD_REF: ${{ github.sha }}
           BUILD_VERSION: ${{ needs.plan.outputs.toolchain-version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_VARIANTS: "0"
         run: |
           set -euo pipefail
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
