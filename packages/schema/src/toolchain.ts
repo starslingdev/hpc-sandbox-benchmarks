@@ -40,8 +40,13 @@ export const VERCEL_VCR_REPOSITORY = `${TOOLCHAIN_IMAGE_NAME}-vercel`;
 // a directory mode. Re-bake all providers before the runs that consume v8.
 // v9 packages the image's initialized pgbench cluster for providers that run as an
 // unprivileged user. The tool pins, workload and scoring are the same as v8.
+// v10 is the first multi-arch release: the base is an image index carrying linux/amd64 AND
+// linux/arm64, each built natively, so the Daytona arm variants can import it (their region rejects an
+// amd64-only image, which left v9's arm bake stuck pulling). The amd64 image is built from the same
+// pins, profiles and scripts as v9, so x86 numbers stay comparable across v9↔v10. Re-bake all
+// providers before the runs that consume v10.
 // Newest first. Each entry has a release-owned guest manifest in published benchmark evidence.
-export const FINGERPRINTED_TOOLCHAIN_RELEASES = ["v9", "v8"] as const;
+export const FINGERPRINTED_TOOLCHAIN_RELEASES = ["v10", "v9", "v8"] as const;
 export const TOOLCHAIN_VERSION = FINGERPRINTED_TOOLCHAIN_RELEASES[0];
 
 /** Public registry repository the shared toolchain image is published to. */

@@ -166,6 +166,47 @@ jobs:
           source-ref: ${{ github.sha }}
           verify: bash packages/templates/images/build.sh
 
+  # Same gate on arm64. The base is published for both architectures (the Daytona arm variants import
+  # only an image with an arm64 manifest), so a change that breaks only the arm64 build — an apt
+  # package or mise tool without an arm64 build, a profile that won't compile there — must fail the PR,
+  # not the release. Native arm64 (GitHub's hosted runner, free on this public repo) rather than QEMU:
+  # the PTS profiles compile from source, which is impractically slow under emulation.
+  pr-gate-arm64:
+    name: Build base + docker smoke (arm64)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    # 4 vCPUs against the amd64 gate's 8, so the profile compile takes roughly twice as long.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          buildx: "true"
+      - name: Build base (no push) + docker smoke
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Base only: the provider variants are amd64 images (some start FROM amd64-only vendor bases).
+          BUILD_VARIANTS: "0"
+        run: |
+          set -euo pipefail
+          name="$(bun packages/templates/src/pins.ts | sed -n 's/^IMAGE_NAME=//p')"
+          bash packages/templates/images/build.sh
+          smoke_script="$(bun packages/templates/src/smoke.ts --bash)"
+          docker run --rm "${name}:dev" bash -lc "$smoke_script"
+      - name: Release summary
+        if: always()
+        uses: ./.github/actions/release-summary
+        with:
+          phase: pr-gate
+          status: ${{ job.status }}
+          mode: pr-gate
+          source-ref: ${{ github.sha }}
+          verify: bash packages/templates/images/build.sh
+
   # ── Release lane ─────────────────────────────────────────────────────────────────────────────────
   # PLAN: validate inputs/pins (credential-free), then resolve identity and emit ONE release plan that
   # every downstream job consumes. The plan decides `skip` (immutable version already published and not
@@ -283,10 +324,58 @@ jobs:
   # Dynamic job skipping #1: `build: skip` drops this job entirely (`run-build` is false), so a re-verify,
   # a promote of an already-staged candidate, or a scoped backfill onto a published version spends no
   # build at all. Everything downstream tolerates this job being skipped (see `bake`).
-  build:
-    name: Build + push candidate
+  # BUILD (arm64 half): the same base, built natively on arm64 and pushed under the per-arch staging
+  # tag `:vN-candidate-arm64`. The amd64 `build` job below waits for it and folds its digest into the
+  # candidate image index, so every downstream phase still pins ONE ref — the two-platform index.
+  build-arm64:
+    name: Build + push candidate (arm64)
     needs: plan
     if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.run-build == 'true'
+    runs-on: ubuntu-24.04-arm
+    # 4 vCPUs: roughly twice the amd64 build's compile time.
+    timeout-minutes: 90
+    environment: privileged
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest-ref: ${{ steps.build.outputs.arch-digest-ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          buildx: "true"
+      - name: GHCR session
+        uses: ./.github/actions/ghcr-login
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build + push arm64 image
+        id: build
+        env:
+          BUILD_REF: ${{ github.sha }}
+          BUILD_VERSION: ${{ needs.plan.outputs.toolchain-version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_VARIANTS: "0"
+        run: |
+          set -euo pipefail
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export BUILD_DATE
+          bun apps/cli/src/bin/build-candidate.ts --arch arm64
+
+  build:
+    name: Build + push candidate
+    needs: [plan, build-arm64]
+    # Runs even when build-arm64 failed, and then fails itself on the missing arm64 ref below. Skipping
+    # instead would read to `bake` as a deliberate `build: skip` and bake a stale candidate.
+    if: >
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.skip != 'true' &&
+      needs.plan.outputs.run-build == 'true'
     # 8 vCPUs — the same compile-bound base-image build as pr-gate (see the note there), and it sits on
     # the critical path of every release: nothing bakes until the candidate is pushed.
     runs-on: starsling-ubuntu-24.04-8
@@ -321,11 +410,14 @@ jobs:
         env:
           BUILD_REF: ${{ github.sha }}
           BUILD_VERSION: ${{ needs.plan.outputs.toolchain-version }}
+          # The arm64 image build-arm64 pushed; build-candidate.ts indexes it beside this amd64 build.
+          ARM64_CANDIDATE_REF: ${{ needs.build-arm64.outputs.digest-ref }}
           # Same mise rate-limit fix as pr-gate: the release build runs the identical build.sh, so give
           # it the authenticated GitHub API limit too. Built-in token; this job is already privileged.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          : "${ARM64_CANDIDATE_REF:?build-arm64 produced no arm64 image; refusing to publish an amd64-only candidate}"
           # Declare then assign so the command substitution's exit status isn't masked (SC2155).
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           export BUILD_DATE

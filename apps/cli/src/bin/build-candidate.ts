@@ -15,9 +15,18 @@
 //     `bun … >> "$GITHUB_OUTPUT"` redirect would splice build.sh's progress into the outputs file and
 //     GitHub would reject it. stdout is left to carry the (inherited) build log, and
 //   • argv[1] (optional): a build-metadata.json diagnostic artifact with the same facts.
+//
+// The base is published for amd64 AND arm64, each built natively (the PTS profiles compile from
+// source, which is impractical under emulation). `--arch arm64` is the arm64 runner's half: build,
+// push the per-arch staging tag, and emit only `arch-digest-ref`. The default (amd64) half then reads
+// that ref from ARM64_CANDIDATE_REF and assembles the two-platform candidate index.
 import { config } from "@sandbox-benchmarks/providers/config";
 import type { StagedCandidates } from "../lib/bake/image.ts";
-import { buildAndPushCandidate, imageDigest } from "../lib/bake/image.ts";
+import {
+	buildAndPushArchCandidate,
+	buildAndPushCandidate,
+	imageDigest,
+} from "../lib/bake/image.ts";
 import type { Log } from "../lib/bake/types.ts";
 import { emitStepOutputs } from "../lib/gha-output.ts";
 
@@ -27,9 +36,30 @@ if (import.meta.main) {
 	// A failed build/push is the phase failing: report it as one line on stderr (where the job summary
 	// and the run log read it) and exit non-zero, rather than letting an unhandled rejection print a
 	// stack trace. Mirrors the `--build-push` path in bake.ts.
+	const archFlag = process.argv.indexOf("--arch");
+	if (archFlag !== -1) {
+		const arch = process.argv[archFlag + 1];
+		if (arch !== "arm64") {
+			log(`<<< --arch takes only arm64 (the amd64 half is the default mode), got: ${arch}`);
+			process.exit(1);
+		}
+		let archRef: string;
+		try {
+			archRef = await buildAndPushArchCandidate(arch, log);
+		} catch (err) {
+			log(`<<< ${arch} build/push failed — ${err instanceof Error ? err.message : String(err)}`);
+			process.exit(1);
+		}
+		log(`<<< ${arch} build complete: ${archRef}`);
+		emitStepOutputs(`arch-digest-ref=${archRef}`);
+		process.exit(0);
+	}
+
+	// Blank means a local one-platform build; CI always passes the arm64 job's output.
+	const arm64Ref = process.env.ARM64_CANDIDATE_REF?.trim() || undefined;
 	let staged: StagedCandidates;
 	try {
-		staged = await buildAndPushCandidate(log);
+		staged = await buildAndPushCandidate(log, arm64Ref);
 	} catch (err) {
 		log(`<<< build/push failed — ${err instanceof Error ? err.message : String(err)}`);
 		process.exit(1);
@@ -38,6 +68,8 @@ if (import.meta.main) {
 	const metadata = {
 		/** The digest-pinned candidate base this phase pushed, which every downstream phase pins. */
 		base: staged.base,
+		/** The digest-pinned arm64 image inside the candidate index, when this release built one. */
+		arm64: arm64Ref ?? null,
 		version: config.toolchainVersion,
 		buildRef: process.env.GITHUB_SHA ?? null,
 	};

@@ -472,9 +472,9 @@ export async function bakeDaytonaSnapshot(
  *  Daytona refuses a broad one such as `us`; Zen 5 is in us-east-ash-1 and a create in `us` from an
  *  image there lands there, n=8, 2026-11-15; arm64 is only in us-east-iad-1). An identical named import
  *  returns the existing image; a name held by other content is deleted and imported again, and a
- *  failure after that delete reports the name destroyed, as the v0 bake does. The arm variants need an
- *  arm64 build of the toolchain image; the published image is amd64 only, so their import or boot fails
- *  until one exists. */
+ *  failure after that delete reports the name destroyed, as the v0 bake does. The arm variants import
+ *  the arm64 half of the toolchain image index (published for amd64 + arm64 from v10; an amd64-only
+ *  image never leaves `pending` there and times out). */
 export function bakeDaytonaVmSnapshot(
 	id: DaytonaVmVariantId,
 ): (name: string, image: string, log: Log) => Promise<void> {
