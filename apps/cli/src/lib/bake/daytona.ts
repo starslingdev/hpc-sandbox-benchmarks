@@ -473,14 +473,22 @@ export async function bakeDaytonaSnapshot(
  *  image there lands there, n=8, 2026-11-15; arm64 is only in us-east-iad-1). An identical named import
  *  returns the existing image; a name held by other content is deleted and imported again, and a
  *  failure after that delete reports the name destroyed, as the v0 bake does. The arm variants import
- *  the arm64 half of the toolchain image index (published for amd64 + arm64 from v10; an amd64-only
- *  image never leaves `pending` there and times out). */
+ *  the arm64 half of the toolchain image index (published for amd64 + arm64 from v10). The import's
+ *  CPU architecture is its own option, not read from the index: without `cpuArch: "arm64"` the pull
+ *  imports amd64, which us-east-iad-1 cannot place, so it sits in `pending` until the timeout (v10
+ *  release run 46196445371). The x86 variants keep the option unset, as their existing imports were. */
 export function bakeDaytonaVmSnapshot(
 	id: DaytonaVmVariantId,
 ): (name: string, image: string, log: Log) => Promise<void> {
 	return async (name, image, log) => {
 		const { images } = new Daytona({ apiKey: config.daytonaVm[id].apiKey }).v2;
-		const options = { name, region: DAYTONA_VM_REGIONS[id], timeoutSeconds: 15 * 60 };
+		const arm = id === "daytona-vm-arm" || id === "daytona-vm-arm-burst";
+		const options = {
+			name,
+			region: DAYTONA_VM_REGIONS[id],
+			timeoutSeconds: 15 * 60,
+			...(arm ? { cpuArch: "arm64" as const } : {}),
+		};
 		log(`>>> daytona v2 image pull ${image} as ${name} (region ${options.region})`);
 		try {
 			await images.pull(image, options);
