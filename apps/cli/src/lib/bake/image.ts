@@ -41,22 +41,47 @@ export interface StagedCandidates {
 	base: string;
 }
 
-/** build.sh (base + variants, tagged `:dev` and `:v1`) → retag base `:v1`→`:v1-candidate` → push the
- *  candidate. Idempotent: the candidate tag is mutable and simply overwritten each run.
- *
- *  A plain `docker push` publishes a bare image manifest, while the public version is a one-platform
- *  image index produced by `imagetools create`. Daytona's registry importer rejects the bare
- *  candidate with an opaque inspection error even when its total compressed size is below the
- *  accepted public image. Normalize the mutable candidate to the same envelope before providers
- *  consume it; the config and layers stay byte-identical. */
-export async function buildAndPushCandidate(log: Log): Promise<StagedCandidates> {
+/** The CPU architectures the toolchain base is published for. amd64 serves every x86 provider; arm64
+ *  exists for the Daytona arm variants, whose region only imports images with an arm64 manifest. */
+export type ToolchainArch = "amd64" | "arm64";
+
+/** The mutable per-arch staging tag one native build pushes before the candidate index is assembled. */
+export function archCandidateTag(arch: ToolchainArch): string {
+	return `${releaseConfig.toolchainImageCandidate}-${arch}`;
+}
+
+/** build.sh on THIS runner's native architecture → push it under its per-arch staging tag and return
+ *  the digest-pinned ref. The arm64 half of a release runs this on an arm64 runner; the amd64 half
+ *  calls it from {@link buildAndPushCandidate}. */
+export async function buildAndPushArchCandidate(arch: ToolchainArch, log: Log): Promise<string> {
 	await run(["bash", BUILD_SH], log);
-	await run(
-		["docker", "tag", releaseConfig.toolchainImageVersion, releaseConfig.toolchainImageCandidate],
-		log,
-	);
-	await run(["docker", "push", releaseConfig.toolchainImageCandidate], log);
-	await run(imagetoolsNormalizeCmd(releaseConfig.toolchainImageCandidate), log);
+	const tag = archCandidateTag(arch);
+	await run(["docker", "tag", releaseConfig.toolchainImageVersion, tag], log);
+	await run(["docker", "push", tag], log);
+	return await resolveImageDigestRef(tag);
+}
+
+/** Pure: assemble the candidate image index from per-arch image refs (amd64 first, so a consumer that
+ *  ignores the platform field still lands on the x86 image every amd64 provider already boots). */
+export function imagetoolsIndexCmd(target: string, sources: readonly string[]): string[] {
+	return ["docker", "buildx", "imagetools", "create", "-t", target, ...sources];
+}
+
+/** build.sh (base + variants, tagged `:dev` and `:v1`) → push the native amd64 base → publish the
+ *  mutable `:v1-candidate` as an image index. Idempotent: every tag here is mutable and overwritten.
+ *
+ *  With `arm64Ref` (the digest-pinned arm64 image a native arm64 build pushed), the index carries
+ *  both platforms. Without it (the local `bake --build-push` loop) it is the one-platform envelope the
+ *  release always used: a plain `docker push` publishes a bare image manifest, and Daytona's registry
+ *  importer rejects that with an opaque inspection error. The amd64 config and layers are the same
+ *  bytes either way; only the index around them differs. */
+export async function buildAndPushCandidate(
+	log: Log,
+	arm64Ref?: string,
+): Promise<StagedCandidates> {
+	const amd64Ref = await buildAndPushArchCandidate("amd64", log);
+	const sources = arm64Ref ? [amd64Ref, arm64Ref] : [amd64Ref];
+	await run(imagetoolsIndexCmd(releaseConfig.toolchainImageCandidate, sources), log);
 	return { base: await resolveImageDigestRef(releaseConfig.toolchainImageCandidate) };
 }
 

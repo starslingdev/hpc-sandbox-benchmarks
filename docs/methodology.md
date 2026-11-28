@@ -55,7 +55,9 @@ variant reserves memory at the spec (Daytona hotplugs memory too slowly to burst
 runtime also reserves it) but guarantees only the smallest CPU Daytona grants beside 8 GiB, so its guest
 sees the burst ceiling rather than 4 vCPU. Like Modal, it is therefore compared on its own terms, not
 as a spec match. The pre-split `daytona-vm` id is retired: committed runs that carry it keep parsing and resolve to `daytona-vm-zen5-burst`, so they render as "Daytona (VM, burst)" (the unqualified "Daytona (VM)" now names the fixed Zen 5 variant) and take its economics. The arm variants
-need an arm64 build of the toolchain image, which does not exist yet, and stay best-effort until it does.
+boot the arm64 half of the toolchain image, which is a two-platform (amd64 + arm64) image index from
+v10 on; each half is built natively from the same pins and profiles. They stay best-effort until they
+have a clean published run.
 
 ### Shared burst bounds
 
