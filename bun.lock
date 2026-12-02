@@ -206,6 +206,7 @@
         "@sandbox-benchmarks/driver": "workspace:*",
         "@sandbox-benchmarks/e2b": "workspace:*",
         "@sandbox-benchmarks/freestyle": "workspace:*",
+        "@sandbox-benchmarks/kosa8": "workspace:*",
         "@sandbox-benchmarks/microsandbox-cloud": "workspace:*",
         "@sandbox-benchmarks/modal": "workspace:*",
         "@sandbox-benchmarks/namespace": "workspace:*",
@@ -274,6 +275,20 @@
         "@sandbox-benchmarks/driver": "workspace:*",
         "@sandbox-benchmarks/providers": "workspace:*",
         "@sandbox-benchmarks/schema": "workspace:*",
+      },
+      "devDependencies": {
+        "@repo/tsconfig": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/kosa8": {
+      "name": "@sandbox-benchmarks/kosa8",
+      "version": "0.0.0",
+      "dependencies": {
+        "@sandbox-benchmarks/driver": "workspace:*",
+        "@sandbox-benchmarks/schema": "workspace:*",
+        "arktype": "catalog:",
       },
       "devDependencies": {
         "@repo/tsconfig": "workspace:*",
@@ -1067,6 +1082,8 @@
     "@sandbox-benchmarks/freestyle": ["@sandbox-benchmarks/freestyle@workspace:packages/freestyle"],
 
     "@sandbox-benchmarks/harness": ["@sandbox-benchmarks/harness@workspace:packages/harness"],
+
+    "@sandbox-benchmarks/kosa8": ["@sandbox-benchmarks/kosa8@workspace:packages/kosa8"],
 
     "@sandbox-benchmarks/microsandbox-cloud": ["@sandbox-benchmarks/microsandbox-cloud@workspace:packages/microsandbox-cloud"],
 

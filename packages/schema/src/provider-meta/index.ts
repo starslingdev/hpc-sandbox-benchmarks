@@ -14,6 +14,7 @@ import daytona_vm_zen5_burst from "./daytona-vm-zen5-burst.ts";
 import digitalocean from "./digitalocean.ts";
 import e2b from "./e2b.ts";
 import freestyle from "./freestyle.ts";
+import kosa8 from "./kosa8.ts";
 import microsandbox_cloud from "./microsandbox-cloud.ts";
 import modal_gvisor from "./modal-gvisor.ts";
 import modal_vm_burst from "./modal-vm-burst.ts";
@@ -49,6 +50,7 @@ const MODULES = {
 	baseten: baseten,
 	createos: createos,
 	tangle: tangle,
+	kosa8: kosa8,
 } as const satisfies { [P in ProviderId]: ProviderMetaModule<P> };
 
 export const REGISTRY = {
@@ -75,6 +77,7 @@ export const REGISTRY = {
 	baseten: MODULES.baseten.meta,
 	createos: MODULES.createos.meta,
 	tangle: MODULES.tangle.meta,
+	kosa8: MODULES.kosa8.meta,
 } as const satisfies Record<ProviderId, ProviderMetaSource>;
 
 type IdsWithArtifact<K extends ProviderArtifact["kind"]> = {

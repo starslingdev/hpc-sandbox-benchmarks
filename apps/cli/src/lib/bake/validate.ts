@@ -107,6 +107,8 @@ function candidateLaunch(id: ProviderId, refs: CandidateRefs): CandidateLaunch {
 		case "runcloud":
 		// The native SDK boots an arbitrary OCI image directly; there is no template to bake.
 		case "digitalocean":
+		// kosa8 boots the create's `image` directly; there is no template to bake.
+		case "kosa8":
 		// MicroVMs boot `source.oci_ref` directly; there is no template to bake.
 		case "tangle":
 		// The create's `environment` boots an arbitrary OCI ref; there is no template to bake.
