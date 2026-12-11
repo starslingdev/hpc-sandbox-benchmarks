@@ -60,12 +60,12 @@ export default defineProviderMeta("microsandbox-cloud", {
 			reason: "The charge depends on plan fees, remaining monthly pools, and overage consumption.",
 		},
 		notes:
-			"Private-beta rates. Builder's $20/month is a usage credit, not a resource pool; CPU and memory stop billing when a sandbox stops.",
+			"Performance tier rates with dedicated CPU, pinned by the adapter. Builder's $20/month is a usage credit, not a resource pool; CPU and memory stop billing when a sandbox stops.",
 		sources: [
 			{
 				label: "Microsandbox pricing",
 				url: "https://microsandbox.dev/pricing",
-				checkedAt: "2026-11-16",
+				checkedAt: "2026-12-11",
 			},
 		],
 	},

@@ -3,7 +3,7 @@
 
 import { billingJson, coverage, defineVendorDriver } from "@sandbox-benchmarks/driver/vendor";
 import { type } from "arktype";
-import { Sandbox, withDefaultBackend } from "microsandbox";
+import { RemoteContext } from "microsandbox";
 import { MICROSANDBOX_PROVENANCE } from "./provenance.ts";
 import { MICROSANDBOX_NAME, MICROSANDBOX_SANDBOX_ID, microsandboxVendor } from "./vendor.ts";
 
@@ -34,7 +34,7 @@ export default defineVendorDriver("microsandbox-cloud", {
 	markerKey: "name",
 	markerSpelling: MICROSANDBOX_NAME,
 	recovery: { lookup: MICROSANDBOX_NAME, provesAbsence: false },
-	vendor: (context) => microsandboxVendor({ Sandbox, withDefaultBackend }, context),
+	vendor: (context) => microsandboxVendor({ RemoteContext }, context),
 	// Usage is computed on read, so it is final on the first read after delete.
 	billing: {
 		operation: "GET /v1/billing/usage/sandbox",
