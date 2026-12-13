@@ -2,6 +2,7 @@
 import type { ProviderId } from "../provider-ids.ts";
 import type { ProviderArtifact, ProviderMetaModule, ProviderMetaSource } from "../provider-meta.ts";
 import baseten from "./baseten.ts";
+import bead from "./bead.ts";
 import blaxel from "./blaxel.ts";
 import boat from "./boat.ts";
 import brezel from "./brezel.ts";
@@ -27,6 +28,7 @@ import vercel from "./vercel.ts";
 
 const MODULES = {
 	e2b: e2b,
+	bead: bead,
 	"daytona-vm-zen5": daytona_vm_zen5,
 	"daytona-vm-zen5-burst": daytona_vm_zen5_burst,
 	"daytona-vm-arm": daytona_vm_arm,
@@ -53,6 +55,7 @@ const MODULES = {
 
 export const REGISTRY = {
 	e2b: MODULES.e2b.meta,
+	bead: MODULES.bead.meta,
 	"daytona-vm-zen5": MODULES["daytona-vm-zen5"].meta,
 	"daytona-vm-zen5-burst": MODULES["daytona-vm-zen5-burst"].meta,
 	"daytona-vm-arm": MODULES["daytona-vm-arm"].meta,

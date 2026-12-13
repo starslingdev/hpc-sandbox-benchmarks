@@ -8,6 +8,7 @@ import { snapshotArtifactBuilder } from "@sandbox-benchmarks/driver/artifact";
 
 export interface DriverModuleMap {
 	e2b: typeof import("@sandbox-benchmarks/e2b").default;
+	bead: typeof import("@sandbox-benchmarks/bead").default;
 	"daytona-vm-zen5": typeof import("@sandbox-benchmarks/daytona/vm-zen5").default;
 	"daytona-vm-zen5-burst": typeof import("@sandbox-benchmarks/daytona/vm-zen5-burst").default;
 	"daytona-vm-arm": typeof import("@sandbox-benchmarks/daytona/vm-arm").default;
@@ -48,6 +49,7 @@ export const DRIVERS: {
 	readonly [P in DriverProviderId]: () => Promise<DriverModuleMap[P]>;
 } = Object.freeze({
 	e2b: () => import("@sandbox-benchmarks/e2b").then((module) => module.default),
+	bead: () => import("@sandbox-benchmarks/bead").then((module) => module.default),
 	"daytona-vm-zen5": () =>
 		import("@sandbox-benchmarks/daytona/vm-zen5").then((module) => module.default),
 	"daytona-vm-zen5-burst": () =>

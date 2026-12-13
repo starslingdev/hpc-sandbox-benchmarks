@@ -598,6 +598,7 @@ jobs:
           # >>> generated: provider-inputs-bake — bun run generate-provider-wiring
           E2B_API_KEY: ${{ matrix.provider == 'e2b' && secrets.E2B_API_KEY || '' }}
           E2B_TEMPLATE: ${{ matrix.provider == 'e2b' && (env.E2B_TEMPLATE || vars.E2B_TEMPLATE || secrets.E2B_TEMPLATE) || '' }}
+          BEAD_API_KEY: ${{ matrix.provider == 'bead' && secrets.BEAD_API_KEY || '' }}
           DAYTONA_API_KEY: ${{ (matrix.provider == 'daytona-vm-zen5' || matrix.provider == 'daytona-vm-zen5-burst' || matrix.provider == 'daytona-vm-arm' || matrix.provider == 'daytona-vm-arm-burst' || matrix.provider == 'daytona-container') && secrets.DAYTONA_API_KEY || '' }}
           DAYTONA_CONTAINER_TARGET: ${{ matrix.provider == 'daytona-container' && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us') || '' }}
           DAYTONA_CONTAINER_SNAPSHOT: ${{ matrix.provider == 'daytona-container' && (env.DAYTONA_CONTAINER_SNAPSHOT || vars.DAYTONA_CONTAINER_SNAPSHOT || secrets.DAYTONA_CONTAINER_SNAPSHOT) || '' }}
@@ -797,6 +798,7 @@ jobs:
           # >>> generated: provider-inputs-promote — bun run generate-provider-wiring
           E2B_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'e2b') && secrets.E2B_API_KEY || '' }}
           E2B_TEMPLATE: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'e2b') && (env.E2B_TEMPLATE || vars.E2B_TEMPLATE || secrets.E2B_TEMPLATE) || '' }}
+          BEAD_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'bead') && secrets.BEAD_API_KEY || '' }}
           DAYTONA_API_KEY: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-zen5') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-zen5-burst') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-arm') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-arm-burst') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container')) && secrets.DAYTONA_API_KEY || '' }}
           DAYTONA_CONTAINER_TARGET: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container') && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us') || '' }}
           DAYTONA_CONTAINER_SNAPSHOT: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container') && (env.DAYTONA_CONTAINER_SNAPSHOT || vars.DAYTONA_CONTAINER_SNAPSHOT || secrets.DAYTONA_CONTAINER_SNAPSHOT) || '' }}
