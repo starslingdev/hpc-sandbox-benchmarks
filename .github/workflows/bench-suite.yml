@@ -115,6 +115,7 @@ jobs:
           # >>> generated: provider-inputs-bench — bun run generate-provider-wiring
           E2B_API_KEY: ${{ contains(fromJSON(inputs.providers), 'e2b') && secrets.E2B_API_KEY || '' }}
           E2B_TEMPLATE: ${{ contains(fromJSON(inputs.providers), 'e2b') && (env.E2B_TEMPLATE || vars.E2B_TEMPLATE || secrets.E2B_TEMPLATE) || '' }}
+          BEAD_API_KEY: ${{ contains(fromJSON(inputs.providers), 'bead') && secrets.BEAD_API_KEY || '' }}
           DAYTONA_API_KEY: ${{ (contains(fromJSON(inputs.providers), 'daytona-vm-zen5') || contains(fromJSON(inputs.providers), 'daytona-vm-zen5-burst') || contains(fromJSON(inputs.providers), 'daytona-vm-arm') || contains(fromJSON(inputs.providers), 'daytona-vm-arm-burst') || contains(fromJSON(inputs.providers), 'daytona-container')) && secrets.DAYTONA_API_KEY || '' }}
           DAYTONA_CONTAINER_TARGET: ${{ contains(fromJSON(inputs.providers), 'daytona-container') && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us') || '' }}
           DAYTONA_CONTAINER_SNAPSHOT: ${{ contains(fromJSON(inputs.providers), 'daytona-container') && (env.DAYTONA_CONTAINER_SNAPSHOT || vars.DAYTONA_CONTAINER_SNAPSHOT || secrets.DAYTONA_CONTAINER_SNAPSHOT) || '' }}

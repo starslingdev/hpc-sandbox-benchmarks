@@ -18,6 +18,7 @@ import type { ProviderAdapter } from "./types.ts";
  */
 export const MIGRATED_DRIVER_IDS = [
 	"e2b",
+	"bead",
 	"modal-gvisor",
 	"modal-vm-fixed",
 	"modal-vm-burst",
