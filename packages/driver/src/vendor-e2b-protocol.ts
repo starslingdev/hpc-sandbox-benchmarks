@@ -62,11 +62,7 @@ export interface E2bProtocolSdk<Native extends E2bProtocolSandbox> {
 	readonly Sandbox: {
 		create(
 			template: string,
-			options: CallOptions & {
-				readonly timeoutMs: number;
-				readonly cpuCount?: number;
-				readonly metadata: Record<string, string>;
-			},
+			options: CallOptions & { readonly timeoutMs: number; metadata: Record<string, string> },
 		): Promise<Native>;
 		getInfo(id: string, options: CallOptions): Promise<unknown>;
 		kill(id: string, options: CallOptions): Promise<unknown>;
@@ -97,8 +93,6 @@ export interface E2bProtocolOptions {
 	readonly apiKey: string | undefined;
 	/** The resolved template every create boots. */
 	readonly template: string;
-	/** Explicit CPU size when the vendor can size its base template. */
-	readonly cpuCount?: number;
 	/** The vendor's control-plane domain, where it is not the SDK's default. */
 	readonly domain?: string;
 	/**
@@ -200,7 +194,6 @@ export function e2bProtocolVendor<Native extends E2bProtocolSandbox>(
 						requestTimeoutMs: options.createRequestTimeoutMs,
 					}),
 					timeoutMs: LEAK_EXPIRY_MS,
-					...(options.cpuCount !== undefined && { cpuCount: options.cpuCount }),
 					metadata,
 					...(signals && { signal }),
 				});
