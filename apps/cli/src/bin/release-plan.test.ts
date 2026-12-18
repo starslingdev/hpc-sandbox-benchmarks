@@ -88,6 +88,7 @@ describe("buildReleasePlan matrix", () => {
 			"baseten",
 			"createos",
 			"tangle",
+			"kosa8",
 		]);
 	});
 

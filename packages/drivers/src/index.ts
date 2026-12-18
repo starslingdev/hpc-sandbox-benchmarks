@@ -30,6 +30,7 @@ export interface DriverModuleMap {
 	baseten: typeof import("@sandbox-benchmarks/baseten").default;
 	createos: typeof import("@sandbox-benchmarks/createos").default;
 	tangle: typeof import("@sandbox-benchmarks/tangle").default;
+	kosa8: typeof import("@sandbox-benchmarks/kosa8").default;
 }
 
 type Assert<Condition extends true> = Condition;
@@ -78,6 +79,7 @@ export const DRIVERS: {
 	baseten: () => import("@sandbox-benchmarks/baseten").then((module) => module.default),
 	createos: () => import("@sandbox-benchmarks/createos").then((module) => module.default),
 	tangle: () => import("@sandbox-benchmarks/tangle").then((module) => module.default),
+	kosa8: () => import("@sandbox-benchmarks/kosa8").then((module) => module.default),
 });
 
 export const loadDriverModule = <P extends DriverProviderId>(id: P): Promise<DriverModuleMap[P]> =>
