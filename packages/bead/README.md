@@ -1,6 +1,6 @@
 # bead
 
-[bead](https://bead.run) runs Linux sandboxes through its [E2B-compatible API](https://docs.bead.run/e2b-compatibility).
+[bead](https://bead.run) runs Linux sandboxes. This driver uses [`@beadrun/sdk`](https://www.npmjs.com/package/@beadrun/sdk).
 The driver requests the stock base image at 4 vCPUs, 8 GiB and 40 GiB nominal disk.
 The harness installs its tools using the existing stock-image setup path. It measures
 filesystem capacity after boot and allows for filesystem metadata.
