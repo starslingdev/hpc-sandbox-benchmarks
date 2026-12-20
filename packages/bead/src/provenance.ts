@@ -2,6 +2,6 @@
 // Version follows the bead workspace dependency pin.
 
 export const BEAD_PROVENANCE = Object.freeze({
-	packageName: "e2b",
-	version: "2.67.1",
+	packageName: "@beadrun/sdk",
+	version: "0.2.0",
 });

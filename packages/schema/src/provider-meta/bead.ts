@@ -4,17 +4,9 @@ export default defineProviderMeta("bead", {
 	displayName: "bead",
 	vendor: "bead",
 	website: "https://bead.run",
-	sdkPackage: "e2b",
+	sdkPackage: "@beadrun/sdk",
 	artifact: { kind: "none" },
-	inputs: [
-		"BEAD_API_KEY",
-		{
-			name: "E2B_SANDBOX_URL",
-			source: { kind: "variable" },
-			required: false,
-			description: "Must be unset; bead routes through its own sandbox endpoint.",
-		},
-	],
+	inputs: ["BEAD_API_KEY"],
 	isolation: {
 		class: "microVM",
 		technology: "Linux microVM",

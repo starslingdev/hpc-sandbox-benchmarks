@@ -12,7 +12,7 @@
   "dependencies": {
     "@sandbox-benchmarks/driver": "workspace:*",
     "arktype": "catalog:",
-    "e2b": "2.67.1"
+    "@beadrun/sdk": "0.2.0"
   },
   "devDependencies": {
     "@repo/tsconfig": "workspace:*",
