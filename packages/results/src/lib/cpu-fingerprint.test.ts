@@ -16,6 +16,10 @@ describe("resolveCpuMicroarch", () => {
 		expect(resolveCpuMicroarch("AMD EPYC 7F32 8-Core Processor")?.name).toBe("Zen 2 (Rome)");
 		expect(resolveCpuMicroarch("AMD EPYC 7F72 24-Core Processor")?.name).toBe("Zen 2 (Rome)");
 		expect(resolveCpuMicroarch("AMD EPYC 7H12 64-Core Processor")?.name).toBe("Zen 2 (Rome)");
+		// Milan F-series (72F3/73F3/74F3/75F3) carry the letter in the third position instead.
+		expect(resolveCpuMicroarch("AMD EPYC 72F3 8-Core Processor")?.name).toBe("Zen 3 (Milan)");
+		expect(resolveCpuMicroarch("AMD EPYC 74F3 24-Core Processor")?.name).toBe("Zen 3 (Milan)");
+		expect(resolveCpuMicroarch("AMD EPYC 75F3 32-Core Processor")?.name).toBe("Zen 3 (Milan)");
 	});
 
 	it("resolves the cloud-masked AWS/Azure EPYC SKUs that carry a letter mid-model", () => {
