@@ -189,11 +189,13 @@ vendorContract("modal-gvisor adapter", modalGvisor, () => modalAccount().vendor(
 
 describe("Modal benchmark resource configuration", () => {
 	it.each([
-		["modal-gvisor", 8, 128, 8, "7516192768", 125, 0],
-		["modal-vm-burst", 8, 8192, 16, "16106127360", 2000, 8000],
-		["modal-gvisor", 16, 16_384, 16, "16106127360", 125, 0],
-		["modal-vm-burst", 16, 8192, 16, "16106127360", 2000, 8000],
-	] as const)("%s at %d GiB requests %d MiB of memory up to %d GiB and %d/%d milli-CPU", async (provider, memoryGb, memoryMb, memoryMaxGb, taskMemoryMaxBytes, milliCpu, milliCpuMax) => {
+		["modal-gvisor", 8, 128, 8, "7516192768", 125, 0, undefined],
+		["modal-vm-fixed", 8, 128, 8, "7516192768", 4000, 4000, "--max-old-space-size=4096"],
+		["modal-vm-burst", 8, 8192, 16, "16106127360", 2000, 8000, "--max-old-space-size=8192"],
+		["modal-gvisor", 16, 16_384, 16, "16106127360", 125, 0, undefined],
+		["modal-vm-fixed", 16, 16_384, 16, "16106127360", 4000, 4000, undefined],
+		["modal-vm-burst", 16, 8192, 16, "16106127360", 2000, 8000, "--max-old-space-size=8192"],
+	] as const)("%s at %d GiB requests %d MiB of memory up to %d GiB and %d/%d milli-CPU", async (provider, memoryGb, memoryMb, memoryMaxGb, taskMemoryMaxBytes, milliCpu, milliCpuMax, nodeOptions) => {
 		const client = new ModalClient({ tokenId: "test-token", tokenSecret: "test-secret" });
 		const app = new App("ap-prepared", MODAL_APP_NAME);
 		const image = new Image(client, "im-prepared", "");
@@ -233,7 +235,7 @@ describe("Modal benchmark resource configuration", () => {
 			const allocate = createV2;
 			expect(create).not.toHaveBeenCalled();
 			expect(fromName).toHaveBeenCalledWith(
-				provider === "modal-vm-burst" ? MODAL_VM_APP_NAME : MODAL_APP_NAME,
+				provider === "modal-gvisor" ? MODAL_APP_NAME : MODAL_VM_APP_NAME,
 				{ createIfMissing: true },
 			);
 			expect(allocate).toHaveBeenCalledTimes(1);
@@ -252,7 +254,7 @@ describe("Modal benchmark resource configuration", () => {
 						memoryMb,
 						memoryMbMax: memoryMaxGb * 1024,
 					},
-					runtime: provider === "modal-vm-burst" ? "vm" : "gvisor",
+					runtime: provider === "modal-gvisor" ? "gvisor" : "vm",
 					experimentalOptionsV2: { performance_sensitive: "true" },
 				},
 			});
@@ -265,6 +267,7 @@ describe("Modal benchmark resource configuration", () => {
 				BLIS_NUM_THREADS: "4",
 				ORT_INTRA_OP_NUM_THREADS: "4",
 				ORT_INTER_OP_NUM_THREADS: "4",
+				...(nodeOptions ? { NODE_OPTIONS: nodeOptions } : {}),
 				REALWORLD_TASK_MEM_MAX_BYTES: taskMemoryMaxBytes,
 				BENCHMARK_MODE: "true",
 			});
