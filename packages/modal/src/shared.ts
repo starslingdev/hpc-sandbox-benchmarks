@@ -70,6 +70,9 @@ export function modalAllocate(
 			const burstVm = provider === "modal-vm-burst";
 			const memoryLimitMiB = (burstVm ? BURST_BOUNDS.memoryGbMax : spec.memoryGb) * 1024;
 			const memoryRequestMiB = (burstVm ? BURST_BOUNDS.memoryGbMin : spec.memoryGb) * 1024;
+			// Modal supports memory bursting, with an SLO up to MODAL_BURST_EVICTION_SLO_MAX_MEMORY_MIB.
+			const memoryMiB =
+				memoryLimitMiB > MODAL_BURST_EVICTION_SLO_MAX_MEMORY_MIB ? memoryRequestMiB : 128;
 			const memoryBytes = memoryLimitMiB * 1024 ** 2;
 			const taskMemoryBytes =
 				memoryBytes >= 2 * 1024 ** 3 ? memoryBytes - 1024 ** 3 : memoryBytes / 2;
@@ -89,9 +92,7 @@ export function modalAllocate(
 				// (https://modal.com/docs/guide/sandbox-resources), so a burst variant requests the
 				// BURST_BOUNDS floor.
 				...cpuShape,
-				// Modal supports memory bursting, with an SLO up to MODAL_BURST_EVICTION_SLO_MAX_MEMORY_MIB. But disable for vms because of observed OOMs
-				memoryMiB:
-					isVm || memoryLimitMiB > MODAL_BURST_EVICTION_SLO_MAX_MEMORY_MIB ? memoryRequestMiB : 128,
+				memoryMiB,
 				// Bound memory bursting by the benchmark's memory ceiling.
 				memoryLimitMiB,
 				env: {
@@ -99,6 +100,11 @@ export function modalAllocate(
 					...Object.fromEntries(
 						MODAL_THREAD_COUNT_ENV_VARS.map((name) => [name, String(spec.vcpus)]),
 					),
+					// V8 sizes its default heap limit from boot-time MemTotal rather than the VM's
+					// bursting ceiling, so size old-space from memoryLimitMiB when a VM bursts.
+					...(isVm && memoryMiB < memoryLimitMiB
+						? { NODE_OPTIONS: `--max-old-space-size=${Math.floor(memoryLimitMiB / 2)}` }
+						: {}),
 					// Size the runner's guard from the configured ceiling.
 					REALWORLD_TASK_MEM_MAX_BYTES: String(Math.floor(taskMemoryBytes)),
 					...env,
