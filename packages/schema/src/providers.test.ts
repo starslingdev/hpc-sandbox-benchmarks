@@ -77,6 +77,7 @@ describe("@sandbox-benchmarks/schema providers", () => {
 			"digitalocean",
 			"e2b",
 			"freestyle",
+			"kosa8",
 			"microsandbox-cloud",
 			"modal-gvisor",
 			"modal-vm-burst",

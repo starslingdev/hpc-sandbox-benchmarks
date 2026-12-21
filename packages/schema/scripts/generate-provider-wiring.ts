@@ -525,6 +525,8 @@ export function renderDriversProvenance(root = REPO_ROOT): Map<string, string> {
 			catalogVersion(catalog, REGISTRY.createos.sdkPackage),
 		],
 		["TANGLE", REGISTRY.tangle.sdkPackage, catalogVersion(catalog, REGISTRY.tangle.sdkPackage)],
+		// No client library is pinned; the adapter targets the documented v1 REST API.
+		["KOSA8", REGISTRY.kosa8.sdkPackage, "v1"],
 	] as const;
 	const packages = new Set(
 		driverFleetProjection(root).moduleIds.map((id) => driverModuleLocation(id).directory),
