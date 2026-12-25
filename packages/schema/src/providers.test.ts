@@ -68,6 +68,7 @@ describe("@sandbox-benchmarks/schema providers", () => {
 			"blaxel",
 			"boat",
 			"brezel",
+			"cathedral",
 			"createos",
 			"daytona-container",
 			"daytona-vm-arm",
@@ -256,6 +257,7 @@ describe("@sandbox-benchmarks/schema providers", () => {
 			"daytona-container": 0.3312,
 			novita: 0.23328,
 			boat: 0.036,
+			cathedral: 0.02,
 			// A fixed Daytona v2 variant's guarantee equals its ceiling, so its cost is exact:
 			// 2 cores x $0.235 (Zen 5) or $0.101 (arm, unverified tier) + 8 GiB x $0.0162.
 			"daytona-vm-zen5": 0.5996,

@@ -146,6 +146,8 @@ jobs:
           BASETEN_API_KEY: ${{ contains(fromJSON(inputs.providers), 'baseten') && secrets.BASETEN_API_KEY || '' }}
           CREATEOS_API_KEY: ${{ contains(fromJSON(inputs.providers), 'createos') && secrets.CREATEOS_API_KEY || '' }}
           TANGLE_API_KEY: ${{ contains(fromJSON(inputs.providers), 'tangle') && secrets.TANGLE_API_KEY || '' }}
+          CATHEDRAL_API_KEY: ${{ contains(fromJSON(inputs.providers), 'cathedral') && secrets.CATHEDRAL_API_KEY || '' }}
+          CATHEDRAL_API_BASE: ${{ contains(fromJSON(inputs.providers), 'cathedral') && (env.CATHEDRAL_API_BASE || vars.CATHEDRAL_API_BASE || secrets.CATHEDRAL_API_BASE) || '' }}
           # <<< end generated: provider-inputs-bench
           # >>> generated: provider-runner-lifetime — bun run generate-provider-wiring
           BENCH_RUNNER_LIFETIME_MINUTES: ${{ '' }}

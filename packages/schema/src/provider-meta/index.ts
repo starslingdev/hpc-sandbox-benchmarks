@@ -5,6 +5,7 @@ import baseten from "./baseten.ts";
 import blaxel from "./blaxel.ts";
 import boat from "./boat.ts";
 import brezel from "./brezel.ts";
+import cathedral from "./cathedral.ts";
 import createos from "./createos.ts";
 import daytona_container from "./daytona-container.ts";
 import daytona_vm_arm from "./daytona-vm-arm.ts";
@@ -49,6 +50,7 @@ const MODULES = {
 	baseten: baseten,
 	createos: createos,
 	tangle: tangle,
+	cathedral: cathedral,
 } as const satisfies { [P in ProviderId]: ProviderMetaModule<P> };
 
 export const REGISTRY = {
@@ -75,6 +77,7 @@ export const REGISTRY = {
 	baseten: MODULES.baseten.meta,
 	createos: MODULES.createos.meta,
 	tangle: MODULES.tangle.meta,
+	cathedral: MODULES.cathedral.meta,
 } as const satisfies Record<ProviderId, ProviderMetaSource>;
 
 type IdsWithArtifact<K extends ProviderArtifact["kind"]> = {
