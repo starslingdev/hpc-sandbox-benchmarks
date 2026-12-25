@@ -286,6 +286,7 @@ describe("provider wiring projections", () => {
 			"baseten",
 			"createos",
 			"tangle",
+			"cathedral",
 		]);
 		expect([...PROVIDER_IDS].filter((id) => fleet.waivers[id] !== undefined)).toEqual([]);
 

@@ -134,6 +134,20 @@
         "typescript": "catalog:",
       },
     },
+    "packages/cathedral": {
+      "name": "@sandbox-benchmarks/cathedral",
+      "version": "0.0.0",
+      "dependencies": {
+        "@sandbox-benchmarks/driver": "workspace:*",
+        "@sandbox-benchmarks/schema": "workspace:*",
+        "arktype": "catalog:",
+      },
+      "devDependencies": {
+        "@repo/tsconfig": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/createos": {
       "name": "@sandbox-benchmarks/createos",
       "version": "0.0.0",
@@ -201,6 +215,7 @@
         "@sandbox-benchmarks/blaxel": "workspace:*",
         "@sandbox-benchmarks/boat": "workspace:*",
         "@sandbox-benchmarks/brezel": "workspace:*",
+        "@sandbox-benchmarks/cathedral": "workspace:*",
         "@sandbox-benchmarks/createos": "workspace:*",
         "@sandbox-benchmarks/daytona": "workspace:*",
         "@sandbox-benchmarks/digitalocean": "workspace:*",
@@ -1085,6 +1100,8 @@
     "@sandbox-benchmarks/boat": ["@sandbox-benchmarks/boat@workspace:packages/boat"],
 
     "@sandbox-benchmarks/brezel": ["@sandbox-benchmarks/brezel@workspace:packages/brezel"],
+
+    "@sandbox-benchmarks/cathedral": ["@sandbox-benchmarks/cathedral@workspace:packages/cathedral"],
 
     "@sandbox-benchmarks/cli": ["@sandbox-benchmarks/cli@workspace:apps/cli"],
 

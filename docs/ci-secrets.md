@@ -242,6 +242,7 @@ Do this in the GitHub UI (Settings → Environments / Rules / Actions), then del
    | `BASETEN_API_KEY` | Baseten Sandboxes provider runtime and validation |
    | `CREATEOS_API_KEY` | CreateOS provider runtime and validation |
    | `TANGLE_API_KEY` | Tangle Sandbox provider runtime and validation |
+   | `CATHEDRAL_API_KEY` | Cathedral provider runtime and validation |
    <!-- <<< end generated: provider-secrets -->
 
    For Boat, a key created with the `ci` preset is insufficient: that preset omits
@@ -306,6 +307,7 @@ Do this in the GitHub UI (Settings → Environments / Rules / Actions), then del
    | `BREZEL_API_URL` | Brezel | — |
    | `BREZEL_PROJECT_ID` | Brezel | — |
    | `BREZEL_ENVIRONMENT_REVISION` | Brezel | — |
+   | `CATHEDRAL_API_BASE` | Cathedral | — |
    <!-- <<< end generated: provider-variables -->
 
    Optional values with a declared provider default use it when unset. The two Vercel namespace

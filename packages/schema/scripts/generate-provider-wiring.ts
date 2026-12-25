@@ -525,6 +525,8 @@ export function renderDriversProvenance(root = REPO_ROOT): Map<string, string> {
 			catalogVersion(catalog, REGISTRY.createos.sdkPackage),
 		],
 		["TANGLE", REGISTRY.tangle.sdkPackage, catalogVersion(catalog, REGISTRY.tangle.sdkPackage)],
+		// Native REST adapter targeting Cathedral's documented v1 Sandboxes API.
+		["CATHEDRAL", REGISTRY.cathedral.sdkPackage, "v1"],
 	] as const;
 	const packages = new Set(
 		driverFleetProjection(root).moduleIds.map((id) => driverModuleLocation(id).directory),
