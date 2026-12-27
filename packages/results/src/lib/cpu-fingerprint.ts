@@ -60,9 +60,9 @@ function resolveEpyc(brand: string): CpuFingerprint | undefined {
 	if (/\b9R14\b/.test(brand)) return { name: "Zen 4 (Genoa)", year: 2022 };
 	// Standard 4-symbol EPYC numbering: the series digit and the final digit name the generation —
 	// 9xx5 = Turin (Zen 5), 9xx4 = Genoa/Bergamo (Zen 4), 7xx3 = Milan (Zen 3), 7xx2 = Rome (Zen 2).
-	// The second symbol may be a letter on high-frequency / dense parts (7F32, 7H12 → Rome), so match
-	// a letter-or-digit there rather than requiring four digits.
-	const m = brand.match(/EPYC\s+(\d)[A-Z\d]\d(\d)/);
+	// The middle two symbols may be letters on high-frequency / dense parts (7F32, 7H12 → Rome;
+	// 72F3, 75F3 → Milan), so match a letter-or-digit in each rather than requiring four digits.
+	const m = brand.match(/EPYC\s+(\d)[A-Z\d]{2}(\d)/);
 	if (m) {
 		const series = m[1];
 		const gen = m[2];
