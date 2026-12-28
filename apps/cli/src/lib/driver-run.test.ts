@@ -94,6 +94,7 @@ describe("bench-suite driver vs legacy selection (Phase A unit 1)", () => {
 			"blaxel",
 			"boat",
 			"brezel",
+			"cathedral",
 			"createos",
 			"daytona-container",
 			"daytona-vm-arm",
