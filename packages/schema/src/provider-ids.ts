@@ -7,6 +7,7 @@
  */
 export const PROVIDER_IDS = [
 	"e2b",
+	"bead",
 	"daytona-vm-zen5",
 	"daytona-vm-zen5-burst",
 	"daytona-vm-arm",

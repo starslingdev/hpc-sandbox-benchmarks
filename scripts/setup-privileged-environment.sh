@@ -56,11 +56,11 @@ echo "  3. Move provider secrets onto this environment; delete repository-level 
 echo
 echo "Secret checklist:"
 # >>> generated: provider-secret-checklist — bun run generate-provider-wiring
-echo "  E2B_API_KEY, DAYTONA_API_KEY, BL_API_KEY, BL_WORKSPACE"
-echo "  MSB_API_KEY, MODAL_TOKEN_ID, MODAL_TOKEN_SECRET, NOVITA_API_KEY"
-echo "  RUN_CLOUD_API_KEY, TAMA_TOKEN, BOAT_API_KEY, FREESTYLE_API_KEY"
-echo "  BREZEL_API_KEY, DIGITAL_OCEAN_TOKEN, BASETEN_API_KEY, CREATEOS_API_KEY"
-echo "  TANGLE_API_KEY"
+echo "  E2B_API_KEY, BEAD_API_KEY, DAYTONA_API_KEY, BL_API_KEY"
+echo "  BL_WORKSPACE, MSB_API_KEY, MODAL_TOKEN_ID, MODAL_TOKEN_SECRET"
+echo "  NOVITA_API_KEY, RUN_CLOUD_API_KEY, TAMA_TOKEN, BOAT_API_KEY"
+echo "  FREESTYLE_API_KEY, BREZEL_API_KEY, DIGITAL_OCEAN_TOKEN, BASETEN_API_KEY"
+echo "  CREATEOS_API_KEY, TANGLE_API_KEY"
 # <<< end generated: provider-secret-checklist
 echo "  VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID (Vercel bootstrap)"
 echo

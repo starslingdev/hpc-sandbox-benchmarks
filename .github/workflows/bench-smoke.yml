@@ -10,6 +10,7 @@ on:
         options:
           # >>> generated: provider-options — bun run generate-provider-wiring
           - 'e2b'
+          - 'bead'
           - 'daytona-vm-zen5'
           - 'daytona-vm-zen5-burst'
           - 'daytona-vm-arm'

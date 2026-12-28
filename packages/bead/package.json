@@ -1,0 +1,22 @@
+{
+  "name": "@sandbox-benchmarks/bead",
+  "version": "0.0.0",
+  "private": true,
+  "description": "bead sandbox integration for driverkit.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@sandbox-benchmarks/driver": "workspace:*",
+    "arktype": "catalog:",
+    "@beadrun/sdk": "0.2.0"
+  },
+  "devDependencies": {
+    "@repo/tsconfig": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

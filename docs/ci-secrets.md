@@ -226,6 +226,7 @@ Do this in the GitHub UI (Settings → Environments / Rules / Actions), then del
    | Secret | Used by |
    | --- | --- |
    | `E2B_API_KEY` | E2B provider runtime and validation |
+   | `BEAD_API_KEY` | bead provider runtime and validation |
    | `DAYTONA_API_KEY` | Daytona (VM), Daytona (VM, burst), Daytona (VM, arm), Daytona (VM, arm, burst), Daytona (container) provider runtime and validation |
    | `BL_API_KEY` | Blaxel provider runtime and validation |
    | `BL_WORKSPACE` | Blaxel provider runtime and validation |
