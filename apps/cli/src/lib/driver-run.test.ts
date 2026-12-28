@@ -103,6 +103,7 @@ describe("bench-suite driver vs legacy selection (Phase A unit 1)", () => {
 			"digitalocean",
 			"e2b",
 			"freestyle",
+			"kosa8",
 			"microsandbox-cloud",
 			"modal-gvisor",
 			"modal-vm-burst",

@@ -32,6 +32,7 @@ on:
           - 'baseten'
           - 'createos'
           - 'tangle'
+          - 'kosa8'
           # <<< end generated: provider-options
       suite:
         description: Suite to run
