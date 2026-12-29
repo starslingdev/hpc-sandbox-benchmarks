@@ -68,6 +68,7 @@ describe("@sandbox-benchmarks/schema providers", () => {
 			"blaxel",
 			"boat",
 			"brezel",
+			"chronovm",
 			"createos",
 			"daytona-container",
 			"daytona-vm-arm",

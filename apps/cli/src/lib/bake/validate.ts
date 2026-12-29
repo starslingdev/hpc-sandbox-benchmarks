@@ -108,6 +108,8 @@ function candidateLaunch(id: ProviderId, refs: CandidateRefs): CandidateLaunch {
 		// The native SDK boots an arbitrary OCI image directly; there is no template to bake.
 		case "digitalocean":
 		// MicroVMs boot `source.oci_ref` directly; there is no template to bake.
+		case "chronovm":
+		// The create's `oci_image` boots an arbitrary OCI ref; there is no template to bake.
 		case "tangle":
 		// The create's `environment` boots an arbitrary OCI ref; there is no template to bake.
 		case "tama":

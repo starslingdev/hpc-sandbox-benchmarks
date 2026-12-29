@@ -525,6 +525,8 @@ export function renderDriversProvenance(root = REPO_ROOT): Map<string, string> {
 			catalogVersion(catalog, REGISTRY.createos.sdkPackage),
 		],
 		["TANGLE", REGISTRY.tangle.sdkPackage, catalogVersion(catalog, REGISTRY.tangle.sdkPackage)],
+		// No client library exists; the adapter targets the documented edge v1 REST API.
+		["CHRONOVM", REGISTRY.chronovm.sdkPackage, "v1"],
 	] as const;
 	const packages = new Set(
 		driverFleetProjection(root).moduleIds.map((id) => driverModuleLocation(id).directory),
