@@ -134,6 +134,20 @@
         "typescript": "catalog:",
       },
     },
+    "packages/chronovm": {
+      "name": "@sandbox-benchmarks/chronovm",
+      "version": "0.0.0",
+      "dependencies": {
+        "@sandbox-benchmarks/driver": "workspace:*",
+        "@sandbox-benchmarks/schema": "workspace:*",
+        "arktype": "catalog:",
+      },
+      "devDependencies": {
+        "@repo/tsconfig": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/createos": {
       "name": "@sandbox-benchmarks/createos",
       "version": "0.0.0",
@@ -1085,6 +1099,8 @@
     "@sandbox-benchmarks/boat": ["@sandbox-benchmarks/boat@workspace:packages/boat"],
 
     "@sandbox-benchmarks/brezel": ["@sandbox-benchmarks/brezel@workspace:packages/brezel"],
+
+    "@sandbox-benchmarks/chronovm": ["@sandbox-benchmarks/chronovm@workspace:packages/chronovm"],
 
     "@sandbox-benchmarks/cli": ["@sandbox-benchmarks/cli@workspace:apps/cli"],
 
