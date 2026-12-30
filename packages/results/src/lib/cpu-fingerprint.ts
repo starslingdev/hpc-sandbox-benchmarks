@@ -74,13 +74,26 @@ function resolveEpyc(brand: string): CpuFingerprint | undefined {
 	return undefined;
 }
 
-/** Map an Intel Xeon brand string to a microarch via the SKUs seen across the runner composites. */
+/**
+ * Map an Intel Xeon Scalable brand string to a microarch. The tier (Bronze/Silver/Gold/Platinum) is
+ * followed by four digits whose second digit names the generation: 1 = Skylake-SP, 2 = Cascade
+ * Lake-SP, 3 = Ice Lake-SP, 4 = Sapphire Rapids, 5 = Emerald Rapids. A third-generation number with
+ * an H in its suffix (8380H, 8376HL, 5318H) is Cooper Lake, not Ice Lake. Some providers upper-case
+ * the whole brand ("INTEL(R) XEON(R) GOLD 6526Y"), so match case-insensitively.
+ */
 function resolveXeon(brand: string): CpuFingerprint | undefined {
-	if (/Platinum 8488C/.test(brand)) return { name: "Sapphire Rapids", year: 2023 };
-	if (/Platinum 8375C/.test(brand)) return { name: "Ice Lake-SP", year: 2021 };
-	if (/Platinum 8358/.test(brand) || /Platinum 8370C/.test(brand)) {
+	const m = brand.match(/\b(?:Bronze|Silver|Gold|Platinum)\s+\d(\d)\d\d([A-Z]*)\b/i);
+	if (!m) return undefined;
+	const gen = m[1];
+	const suffix = (m[2] ?? "").toUpperCase();
+	if (gen === "1") return { name: "Skylake-SP", year: 2017 };
+	if (gen === "2") return { name: "Cascade Lake-SP", year: 2019 };
+	if (gen === "3") {
+		if (suffix.includes("H")) return { name: "Cooper Lake", year: 2020 };
 		return { name: "Ice Lake-SP", year: 2021 };
 	}
+	if (gen === "4") return { name: "Sapphire Rapids", year: 2023 };
+	if (gen === "5") return { name: "Emerald Rapids", year: 2023 };
 	return undefined;
 }
 
@@ -136,7 +149,7 @@ export function resolveCpuMicroarch(
 		const hit = resolveEpyc(brand);
 		if (hit) return hit;
 	}
-	if (brand.includes("Xeon")) {
+	if (/xeon/i.test(brand)) {
 		const hit = resolveXeon(brand);
 		if (hit) return hit;
 	}
