@@ -6,7 +6,7 @@
 # logic for local dev and the publish workflow (the workflow stays thin by shelling out here).
 #
 # Usage: packages/templates/images/build.sh
-# Honors env overrides: REGISTRY, IMAGE_OWNER, BUILD_DATE, BUILD_REF, BUILD_VERSION.
+# Honors env overrides: REGISTRY, IMAGE_OWNER, BUILD_DATE, BUILD_REF, BUILD_VERSION, BUILD_VARIANTS.
 set -Eeuxo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" # packages/templates/images
@@ -68,10 +68,17 @@ docker build "${base_build_args[@]}" "${meta_args[@]}" \
 	-t "${base_dev_tag}" -t "${base_ref}" \
 	"${HERE}/base"
 
+# > BUILD_VARIANTS=0 builds the base alone. The arm64 half of the release sets it: only the base is
+# > published multi-arch, and some variants start FROM vendor images that ship no arm64 manifest.
+if [ "${BUILD_VARIANTS:-1}" = "0" ]; then
+	echo ">>> BUILD_VARIANTS=0: skipping provider variants"
+	variants=()
+fi
+
 # > Each variant composes on the just-built base via --build-arg BASE_IMAGE, with the images/ directory
 # > as context so it can COPY the shared _shared/validate-base.sh. Variants take only the base ref +
 # > build metadata (their Dockerfiles declare no toolchain pins).
-for provider in "${variants[@]}"; do
+for provider in "${variants[@]+"${variants[@]}"}"; do
 	ref="${base_repo}-${provider}:${image_version}"
 	echo ">>> building ${provider} variant: ${ref}"
 	docker build "${meta_args[@]}" \
