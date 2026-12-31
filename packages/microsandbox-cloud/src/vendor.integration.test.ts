@@ -1,5 +1,5 @@
 // Microsandbox Cloud tested at the vendor seam: the adapter's translation over a stub of the SDK's
-// `Sandbox` statics and backend selector, the port contract, and sessions through the package's own
+// `RemoteContext` and `Sandboxes` API, the port contract, and sessions through the package's own
 // module. Kit behaviour (convergence, deadlines, the inventory partition, recovery mechanics) is
 // tested once in the driver package.
 
@@ -11,6 +11,7 @@ import {
 	readTextFile,
 } from "@sandbox-benchmarks/driver";
 import { vendorContract, vendorDriver } from "@sandbox-benchmarks/driver/vendor/testing";
+import type { RemoteContextOptions } from "microsandbox";
 import { IoError, SandboxFsOpsError, SandboxNotFoundError } from "microsandbox";
 import microsandboxCloud from "./index.ts";
 import type { MicrosandboxSdk } from "./vendor.ts";
@@ -35,17 +36,15 @@ interface Row {
 }
 
 /**
- * A whole Microsandbox Cloud account behind a stub SDK: a builder that boots a RUNNING sandbox and
- * returns its connected agent, handles that stop (or wedge `draining`) before remove() deletes the
- * record, cursor-paged listings, and per sandbox a shell and file store. The agent connection can
- * be made to fail, to exercise reconnection.
+ * A whole Microsandbox Cloud account behind a stub SDK: a `RemoteContext` whose `sandboxes`
+ * collection boots a RUNNING sandbox, stops (or wedges `draining`) handles before remove() deletes
+ * the record, cursor-pages listings, and provides a shell and file store per sandbox. The agent
+ * connection can be made to fail, to exercise reconnection.
  */
 function microsandboxAccount(
 	options: {
 		readonly pageSize?: number;
 		readonly rootDiskMib?: number;
-		/** The listed-record config shape instead of the live-sandbox one. */
-		readonly listedConfig?: boolean;
 		/** The first create allocates (status `crashed`) and then rejects. */
 		readonly ambiguousFirstCreate?: boolean;
 		readonly loseCreateBeforeVisible?: boolean;
@@ -57,9 +56,10 @@ function microsandboxAccount(
 ) {
 	const rows = new Map<string, Row>();
 	const builds: Array<Array<[string, unknown[]]>> = [];
-	const backends: unknown[] = [];
+	const contextOptions: RemoteContextOptions[] = [];
 	const removed: string[] = [];
 	const execs: string[] = [];
+	let statusReads = 0;
 	/** Agent calls that fail with a connection error before reaching the guest. */
 	const faults = { exec: 0, fs: 0 };
 	let ambiguous = options.ambiguousFirstCreate ?? false;
@@ -72,73 +72,77 @@ function microsandboxAccount(
 		if (row?.status !== "running") throw new IoError(`sandbox ${name} is gone`);
 		return row;
 	};
-	const agent = (name: string) => ({
-		name,
-		config: async () =>
-			options.listedConfig
-				? { resources: { vcpus: 4, memoryMib: 8192, diskSizeMib: options.rootDiskMib ?? 40960 } }
-				: {
-						resources: { cpus: 4, memoryMib: 8192, maxCpus: 4, maxMemoryMib: 8192 },
-						image: {
-							Oci: {
-								reference: "ref",
-								rootDisk: { kind: "managed", sizeMib: options.rootDiskMib ?? 40960 },
-							},
-						},
-					},
-		execWith: async (_shell: string, configure: (builder: unknown) => unknown) => {
-			let script = "";
-			const builder = {
-				args: (args: string[]) => {
-					script = args[1] ?? "";
-					return builder;
-				},
-			};
-			configure(builder);
-			if (faults.exec > 0) {
-				faults.exec -= 1;
-				throw new IoError("connection closed after acceptance");
-			}
-			const row = running(name);
-			execs.push(script);
-			const exit = /^sh -c 'exit (\d+)'$/.exec(script);
-			const echo = /^nohup \/bin\/sh -lc 'echo (\S+) > (\S+)'/.exec(script);
-			if (echo) row.files.set(echo[2] ?? "", `${echo[1]}\n`);
-			const cat = /^cat '(.*)'$/.exec(script);
-			const body = cat ? row.files.get(cat[1] ?? "") : undefined;
-			return {
-				code: exit ? Number(exit[1]) : cat && body === undefined ? 1 : 0,
-				stdout: () => (cat ? (body ?? "") : `ran:${script}`),
-				stderr: () => "",
-			};
-		},
-		fs: () => {
-			const guard = () => {
-				if (faults.fs > 0) {
-					faults.fs -= 1;
-					throw new IoError("stale agent");
-				}
-				return running(name).files;
-			};
-			return {
-				readToString: async (path: string) => {
-					const content = guard().get(path);
-					if (content === undefined) throw new SandboxFsOpsError("no such file or directory");
-					return content;
-				},
-				exists: async (path: string) => guard().has(path),
-				write: async (path: string, content: string) => {
-					guard().set(path, content);
-				},
-			};
-		},
-	});
-	const handle = (name: string) => {
+	const sandboxHandle = (name: string) => {
 		const row = rows.get(name);
 		if (!row) throw new SandboxNotFoundError(`sandbox ${name} not found`);
 		return {
 			name,
-			status: row.status,
+			status: async () => {
+				statusReads += 1;
+				const current = rows.get(name);
+				if (!current) throw new SandboxNotFoundError(`sandbox ${name} not found`);
+				return current.status;
+			},
+			config: async () => ({
+				name,
+				kind: "remote" as const,
+				spec: {
+					image: "ref",
+					resources: {
+						vcpus: 4,
+						memoryMib: 8192,
+						diskSizeMib: options.rootDiskMib ?? 40960,
+					},
+				},
+				unavailable: [],
+				redacted: [],
+			}),
+			execWith: async (_shell: string, configure: (builder: unknown) => unknown) => {
+				let script = "";
+				const builder = {
+					args: (args: string[]) => {
+						script = args[1] ?? "";
+						return builder;
+					},
+				};
+				configure(builder);
+				if (faults.exec > 0) {
+					faults.exec -= 1;
+					throw new IoError("connection closed after acceptance");
+				}
+				const live = running(name);
+				execs.push(script);
+				const exit = /^sh -c 'exit (\d+)'$/.exec(script);
+				const echo = /^nohup \/bin\/sh -lc 'echo (\S+) > (\S+)'/.exec(script);
+				if (echo) live.files.set(echo[2] ?? "", `${echo[1]}\n`);
+				const cat = /^cat '(.*)'$/.exec(script);
+				const body = cat ? live.files.get(cat[1] ?? "") : undefined;
+				return {
+					code: exit ? Number(exit[1]) : cat && body === undefined ? 1 : 0,
+					stdout: () => (cat ? (body ?? "") : `ran:${script}`),
+					stderr: () => "",
+				};
+			},
+			fs: () => {
+				const guard = () => {
+					if (faults.fs > 0) {
+						faults.fs -= 1;
+						throw new IoError("stale agent");
+					}
+					return running(name).files;
+				};
+				return {
+					readToString: async (path: string) => {
+						const content = guard().get(path);
+						if (content === undefined) throw new SandboxFsOpsError("no such file or directory");
+						return content;
+					},
+					exists: async (path: string) => guard().has(path),
+					write: async (path: string, content: string) => {
+						guard().set(path, content);
+					},
+				};
+			},
 			requestStop: async () => {
 				row.events.push("requestStop");
 				row.status = "draining";
@@ -149,10 +153,9 @@ function microsandboxAccount(
 				row.status = "stopped";
 				return Promise.resolve({ name, status: "stopped" });
 			},
-			connect: async () => agent(name),
 		};
 	};
-	const Sandbox = {
+	const sandboxes = {
 		builder: (name: string) => {
 			const calls: Array<[string, unknown[]]> = [];
 			builds.push(calls);
@@ -170,7 +173,7 @@ function microsandboxAccount(
 										throw new IoError("response lost");
 									}
 									allocate(name);
-									return agent(name);
+									return sandboxHandle(name);
 								}
 							: (...args: unknown[]) => {
 									calls.push([String(property), args]);
@@ -180,7 +183,7 @@ function microsandboxAccount(
 			);
 			return builder;
 		},
-		get: async (name: string) => handle(name),
+		get: async (name: string) => sandboxHandle(name),
 		remove: async (name: string) => {
 			if (!rows.delete(name)) throw new SandboxNotFoundError(`sandbox ${name} not found`);
 			removed.push(name);
@@ -199,7 +202,7 @@ function microsandboxAccount(
 			const from = Number(cursor ?? 0);
 			const size = options.pageSize ?? 100;
 			return {
-				sandboxes: names.slice(from, from + size).map(handle),
+				sandboxes: names.slice(from, from + size).map(sandboxHandle),
 				nextCursor: options.repeatCursor
 					? "0"
 					: from + size < names.length
@@ -209,19 +212,35 @@ function microsandboxAccount(
 		},
 	};
 	const sdk = {
-		Sandbox,
-		withDefaultBackend: async (backend: unknown, work: () => Promise<unknown>) => {
-			backends.push(backend);
-			return work();
+		RemoteContext: class {
+			readonly sandboxes = sandboxes;
+			constructor(opts: RemoteContextOptions) {
+				contextOptions.push(opts);
+			}
 		},
 	} as unknown as MicrosandboxSdk;
-	return { sdk, rows, builds, backends, removed, execs, faults, allocate };
+	return {
+		sdk,
+		rows,
+		builds,
+		contextOptions,
+		removed,
+		execs,
+		faults,
+		allocate,
+		get statusReads() {
+			return statusReads;
+		},
+	};
 }
 
 /** The package's own module, lowered over a stub SDK instead of the real one. */
-function driverOver(account: ReturnType<typeof microsandboxAccount>) {
-	return vendorDriver(microsandboxCloud, context, {
-		vendor: microsandboxVendor(account.sdk, context),
+function driverOver(
+	account: ReturnType<typeof microsandboxAccount>,
+	driverContext: DriverContext<"microsandbox-cloud"> = context,
+) {
+	return vendorDriver(microsandboxCloud, driverContext, {
+		vendor: microsandboxVendor(account.sdk, driverContext),
 		timing: { pollMs: 0, readyTimeoutMs: 500, deleteTimeoutMs: 500 },
 	});
 }
@@ -231,11 +250,31 @@ vendorContract("microsandbox-cloud adapter", microsandboxCloud, () =>
 );
 
 describe("Microsandbox Cloud end to end through its module", () => {
+	test("pins RemoteContext to dedicated performance compute and forwards optional API URL", () => {
+		const defaultUrlAccount = microsandboxAccount();
+		microsandboxVendor(defaultUrlAccount.sdk, context);
+		expect(defaultUrlAccount.contextOptions).toEqual([{ apiKey: KEY, computeType: "performance" }]);
+
+		const customUrlAccount = microsandboxAccount();
+		microsandboxVendor(customUrlAccount.sdk, {
+			...context,
+			env: { MSB_API_KEY: KEY, MSB_API_URL: "https://api.staging.example" },
+		});
+		expect(customUrlAccount.contextOptions).toEqual([
+			{
+				url: "https://api.staging.example",
+				apiKey: KEY,
+				computeType: "performance",
+			},
+		]);
+	});
+
 	test("a session verifies from config, runs, detaches, files, inventories, and is removed stop-first", async () => {
 		const account = microsandboxAccount({ pageSize: 1 });
 		account.allocate("dev-box");
 		const driver = driverOver(account);
 		const session = await driver.create(request);
+		expect(account.builds[0]).toContainEqual(["maxDurationSeconds", [expect.any(Number)]]);
 		// Verification reads the record's own config; no in-guest command runs before the first exec.
 		expect(account.execs).toEqual([]);
 
@@ -248,10 +287,12 @@ describe("Microsandbox Cloud end to end through its module", () => {
 		expect(await session.files?.readFile("/tmp/probe/file.txt")).toBe("payload");
 
 		const stopped = account.allocate("bench-cloud-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "stopped");
+		const readsBeforeList = account.statusReads;
 		expect(await driver.inventory?.list()).toEqual({
 			owned: [session.sandboxRef, { provider: "microsandbox-cloud", id: stopped }],
 			foreignCount: 1,
 		});
+		expect(account.statusReads).toBe(readsBeforeList);
 		await driver.destroyById?.({ provider: "microsandbox-cloud", id: stopped });
 		const draining = account.allocate(
 			"bench-cloud-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
@@ -281,14 +322,12 @@ describe("Microsandbox Cloud end to end through its module", () => {
 		expect(account.rows.size).toBe(0);
 	});
 
-	test("an allocation reporting a short root disk is refused and removed; the listed shape verifies too", async () => {
+	test("an allocation reporting a short root disk is refused and removed", async () => {
 		const short = microsandboxAccount({ rootDiskMib: 24576 });
 		await expect(driverOver(short).create(request)).rejects.toMatchObject({
 			code: "invalid-create-request",
 			provider: "microsandbox-cloud",
 		});
 		expect(short.removed).toHaveLength(1);
-		const listed = microsandboxAccount({ listedConfig: true });
-		await (await driverOver(listed).create(request)).destroy();
 	});
 });

@@ -3,5 +3,5 @@
 
 export const MICROSANDBOX_PROVENANCE = Object.freeze({
 	packageName: "microsandbox",
-	version: "0.6.8",
+	version: "0.8.5",
 });

@@ -1,11 +1,12 @@
-// Microsandbox Cloud's vendor adapter: translation only. It receives the SDK's `Sandbox` statics and
-// backend selector and states what they mean in the vendor port's terms: the OCI image boot, the
-// caller-chosen name as identity and marker, stop-before-remove, and an agent connection that is
-// re-established but never replayed. Readiness, cleanup confirmation, recovery and inventory live in
-// the driver kit (`@sandbox-benchmarks/driver/vendor`).
+// Microsandbox Cloud's vendor adapter: translation only. It receives the SDK's `RemoteContext`
+// constructor and states what its operations mean in the vendor port's terms: the OCI image boot
+// pinned to dedicated Performance compute, the caller-chosen name as identity and marker,
+// stop-before-remove, and an agent connection that is re-established but never replayed.
+// Readiness, cleanup confirmation, recovery and inventory live in the driver kit
+// (`@sandbox-benchmarks/driver/vendor`).
 //
-// The control-plane credential lives only in the SDK backend selected around each call; it never
-// enters create options, labels, or the guest environment.
+// The control-plane credential lives only in the `RemoteContext` retained by this vendor instance;
+// it never enters create options, labels, or the guest environment.
 
 import { posix as posixPath } from "node:path";
 import type { DriverContext } from "@sandbox-benchmarks/driver";
@@ -14,10 +15,9 @@ import type { Phase, Vendor, VendorRecord } from "@sandbox-benchmarks/driver/ven
 import { LEAK_EXPIRY_MS, markerSpelling } from "@sandbox-benchmarks/driver/vendor";
 import { type } from "arktype";
 import type {
-	DefaultBackend,
 	Sandbox as MsbSandbox,
-	SandboxHandle as MsbSandboxHandle,
-	withDefaultBackend,
+	Sandboxes as MsbSandboxes,
+	RemoteContextOptions,
 } from "microsandbox";
 import {
 	CloudHttpError,
@@ -28,10 +28,13 @@ import {
 	SandboxNotFoundError,
 } from "microsandbox";
 
-/** The SDK surface the adapter translates; the package entry passes the real module's members. */
+/** The SDK surface the adapter translates; the package entry passes the real module's constructor. */
 export interface MicrosandboxSdk {
-	readonly Sandbox: Pick<typeof MsbSandbox, "builder" | "get" | "listWith" | "remove">;
-	readonly withDefaultBackend: typeof withDefaultBackend;
+	readonly RemoteContext: new (
+		options: RemoteContextOptions,
+	) => {
+		readonly sandboxes: Pick<MsbSandboxes, "builder" | "get" | "listWith" | "remove">;
+	};
 }
 
 /** Every benchmark sandbox is named this way; the name IS the vendor id and the ownership marker. */
@@ -50,18 +53,18 @@ export const MICROSANDBOX_LABEL_MARKER = "sandbox-benchmarks.provider";
  */
 export const MICROSANDBOX_STOP_WAIT_MS = 10_000;
 
-/** One record; a create's record also carries the connected sandbox it returned. */
 interface MicrosandboxRow {
 	readonly name: string;
-	readonly status: string;
-	readonly sandbox?: MsbSandbox;
+	readonly status?: string;
+	readonly sandbox: MsbSandbox;
 }
 
 /**
  * Only `running` is ready. A stopped, crashed or draining record still requires stop/remove;
  * draining has no removal request in flight yet and its guest remains observable as running.
  */
-const phaseOf = (status: string): Phase => (status === "running" ? "ready" : "failed");
+const phaseOf = (status: string | undefined): Phase =>
+	status === undefined || status === "running" ? "ready" : "failed";
 
 function record(row: MicrosandboxRow): VendorRecord<MicrosandboxRow> {
 	const marker = MICROSANDBOX_SANDBOX_ID.allows(row.name)
@@ -79,9 +82,8 @@ function record(row: MicrosandboxRow): VendorRecord<MicrosandboxRow> {
 /**
  * Did the agent CONNECTION fail, rather than the guest rejecting the operation? Only a transport
  * fault makes a reconnect meaningful: a missing path or a vanished record reproduces identically
- * after one, so retrying it only spends a get+connect round trip — and under the detached poll
- * loop, whose calls are individually bounded, that latency can turn a benign miss into a counted
- * poll failure.
+ * after one, so retrying it only spends a get round trip — and under the detached poll loop, whose
+ * calls are individually bounded, that latency can turn a benign miss into a counted poll failure.
  */
 const isConnectionError = (error: unknown) =>
 	error instanceof IoError ||
@@ -95,32 +97,32 @@ async function execShell(sandbox: MsbSandbox, command: string) {
 }
 
 /**
- * The SDK reports one allocation in two shapes (observed live on 0.6.8): a listed record's config
- * carries `resources.{vcpus,memoryMib,diskSizeMib}`, a live sandbox's config carries
- * `resources.{cpus,memoryMib}` with the managed root disk under `image.Oci.rootDisk.sizeMib`.
+ * The 0.8.x SDK reports remote sandbox resources under `kind: "remote"` and
+ * `spec.resources.{vcpus,memoryMib,diskSizeMib}`.
  */
 const allocatedResources = type({
-	resources: {
-		"cpus?": "number > 0",
-		"vcpus?": "number > 0",
-		memoryMib: "number > 0",
-		"diskSizeMib?": "number > 0",
+	kind: "'remote'",
+	spec: {
+		resources: {
+			vcpus: "number > 0",
+			memoryMib: "number > 0",
+			"diskSizeMib?": "number > 0 | null",
+		},
 	},
-	"image?": { "Oci?": { "rootDisk?": { kind: "string", "sizeMib?": "number > 0" } } },
 });
 
 export function microsandboxVendor(
 	sdk: MicrosandboxSdk,
 	{ env, resolvedArtifact }: Pick<DriverContext<"microsandbox-cloud">, "env" | "resolvedArtifact">,
 ) {
-	// Omitting the URL delegates to the SDK's production default; the property stays absent rather
-	// than undefined so the backend selection shape is explicit.
-	const backend: DefaultBackend =
+	// Pin Performance compute so benchmarks match the published Performance rates instead of the
+	// cloud's Shared default. Omitting `url` delegates to the SDK's production default; the property
+	// stays absent rather than undefined so the context shape is explicit.
+	const remoteOptions: RemoteContextOptions =
 		env.MSB_API_URL === undefined
-			? { kind: "cloud", apiKey: env.MSB_API_KEY }
-			: { kind: "cloud", url: env.MSB_API_URL, apiKey: env.MSB_API_KEY };
-	const { Sandbox } = sdk;
-	const inBackend = <T>(work: () => Promise<T>) => sdk.withDefaultBackend(backend, work);
+			? { apiKey: env.MSB_API_KEY, computeType: "performance" }
+			: { url: env.MSB_API_URL, apiKey: env.MSB_API_KEY, computeType: "performance" };
+	const { sandboxes } = new sdk.RemoteContext(remoteOptions);
 
 	/**
 	 * The create returns a connected agent session. A connection that dies mid-run must not silently
@@ -130,15 +132,15 @@ export function microsandboxVendor(
 	function connection(name: string, sandbox: MsbSandbox) {
 		let connected = sandbox;
 		let staleAfterCommand = false;
-		const reconnect = () =>
-			inBackend(async () => {
-				const current = await Sandbox.get(name);
-				if (current.status !== "running")
-					throw new Error(
-						`Microsandbox sandbox "${name}" is ${current.status}, not running; refusing to reboot it`,
-					);
-				return current.connect();
-			});
+		const reconnect = async () => {
+			const current = await sandboxes.get(name);
+			const status = await current.status();
+			if (status !== "running")
+				throw new Error(
+					`Microsandbox sandbox "${name}" is ${status}, not running; refusing to reboot it`,
+				);
+			return current;
+		};
 		// Idempotent filesystem operations may retry once after a CONNECTION failure.
 		const withReconnect = async <T>(operation: (current: MsbSandbox) => Promise<T>) => {
 			try {
@@ -183,9 +185,9 @@ export function microsandboxVendor(
 	}
 
 	/** Settle on a stop, or give up quietly after the bound: the remove() that follows is the verdict. */
-	async function waitForStop(handle: MsbSandboxHandle): Promise<void> {
+	async function waitForStop(sandbox: MsbSandbox): Promise<void> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const stopped = handle.waitUntilStopped();
+		const stopped = sandbox.waitUntilStopped();
 		// The race still sees an early rejection (a vanished ephemeral record); a late one is moot.
 		stopped.catch(() => {});
 		try {
@@ -203,26 +205,27 @@ export function microsandboxVendor(
 	const vendor: Vendor<MicrosandboxRow, ReturnType<typeof connection>> = {
 		control: {
 			// `create` returns only once the sandbox is RUNNING (the image pull happens inside it).
-			create: ({ request, marker }) => {
+			create: async ({ request, marker }) => {
 				const name = MICROSANDBOX_NAME.toVendor(marker);
-				return inBackend(async () => {
-					let builder = Sandbox.builder(name).image(resolvedArtifact.ref);
-					if (request.spec.diskGb !== undefined)
-						builder = builder.rootDisk(request.spec.diskGb * 1024);
-					builder = builder
-						.cpus(request.spec.vcpus)
-						.memory(request.spec.memoryGb * 1024)
-						.maxDuration(LEAK_EXPIRY_MS / 1000)
-						.detached(true)
-						// Ephemeral: state is deleted when the sandbox stops, so a stopped leftover holds nothing.
-						.ephemeral(true)
-						.label(MICROSANDBOX_LABEL_MARKER, "microsandbox-cloud");
-					if (request.env !== undefined && Object.keys(request.env).length > 0)
-						builder = builder.envs(request.env);
-					return record({ name, status: "running", sandbox: await builder.create() });
-				});
+				let builder = sandboxes.builder(name).image(resolvedArtifact.ref);
+				if (request.spec.diskGb !== undefined)
+					builder = builder.rootDisk(request.spec.diskGb * 1024);
+				builder = builder
+					.cpus(request.spec.vcpus)
+					.memory(request.spec.memoryGb * 1024)
+					.maxDurationSeconds(LEAK_EXPIRY_MS / 1000)
+					.detached(true)
+					// Ephemeral: state is deleted when the sandbox stops, so a stopped leftover holds nothing.
+					.ephemeral(true)
+					.label(MICROSANDBOX_LABEL_MARKER, "microsandbox-cloud");
+				if (request.env !== undefined && Object.keys(request.env).length > 0)
+					builder = builder.envs(request.env);
+				return record({ name, status: "running", sandbox: await builder.create() });
 			},
-			get: async (name) => record(await inBackend(() => Sandbox.get(name))),
+			get: async (name) => {
+				const sandbox = await sandboxes.get(name);
+				return record({ name: sandbox.name, status: await sandbox.status(), sandbox });
+			},
 			/**
 			 * Stop, then remove. Microsandbox Cloud can persist a status=error record before create
 			 * rejects, remove() is documented for STOPPED sandboxes only, and transitional or
@@ -233,40 +236,33 @@ export function microsandboxVendor(
 			 * completes, so any step can be the one that first sees not-found.
 			 */
 			remove: async (name, { current }) => {
-				// The kit's read is this adapter's `get`, whose record is the SDK's own handle.
-				const handle = (await current())?.raw as MsbSandboxHandle | undefined;
-				if (handle === undefined) return "removed";
-				await inBackend(async () => {
-					if (handle.status !== "stopped") {
-						if (handle.status !== "draining") await handle.requestStop();
-						await waitForStop(handle);
-					}
-					await Sandbox.remove(name);
-				});
+				const row = (await current())?.raw;
+				if (row === undefined) return "removed";
+				if (row.status !== "stopped") {
+					if (row.status !== "draining") await row.sandbox.requestStop();
+					await waitForStop(row.sandbox);
+				}
+				await sandboxes.remove(name);
 				return "removed";
 			},
 			// The SDK's typed absence, at any step of the remove sequence.
 			absent: (error) => error instanceof SandboxNotFoundError,
 			// A stopped record is still an account resource (ours to remove, theirs to block on).
-			page: (cursor) =>
-				inBackend(async () => {
-					const page = await Sandbox.listWith((list) =>
-						cursor === undefined ? list.limit(100) : list.limit(100).cursor(cursor),
-					);
-					const records = page.sandboxes.map(record);
-					return page.nextCursor ? { records, next: page.nextCursor } : { records };
-				}),
+			// `Sandbox.status()` issues a per-sandbox GET in 0.8.x, so listing omits it and stays one request.
+			page: async (cursor) => {
+				const page = await sandboxes.listWith((list) =>
+					cursor === undefined ? list.limit(100) : list.limit(100).cursor(cursor),
+				);
+				const records = page.sandboxes.map((sandbox) => record({ name: sandbox.name, sandbox }));
+				return page.nextCursor ? { records, next: page.nextCursor } : { records };
+			},
 			// Only a configuration the SDK refused before contacting the control plane proves nothing
 			// was allocated. The SDK types no capacity refusal, so no create is ever marked retryable:
 			// vendor prose must never manufacture a retry decision.
 			refused: (error) => (error instanceof InvalidConfigError ? { retryable: false } : undefined),
 		},
 		data: {
-			attach: ({ id, raw }) => {
-				if (!raw.sandbox)
-					throw new Error("Microsandbox attaches only the sandbox its create returned");
-				return connection(id, raw.sandbox);
-			},
+			attach: ({ id, raw }) => connection(id, raw.sandbox),
 			/**
 			 * Prove the control plane allocated what the request mapped, from the sandbox's own config
 			 * rather than an in-guest `df`: a managed root disk of N MiB formats to slightly less than N
@@ -274,19 +270,14 @@ export function microsandboxVendor(
 			 */
 			prepare: async ({ native }, { spec }) => {
 				const config = allocatedResources.assert(await native.config());
-				const vcpus = config.resources.cpus ?? config.resources.vcpus;
-				const { memoryMib } = config.resources;
+				const { vcpus, memoryMib, diskSizeMib } = config.spec.resources;
 				if (vcpus !== spec.vcpus || memoryMib !== spec.memoryGb * 1024)
 					return {
 						status: "unsupported",
-						detail: `requested ${spec.vcpus} vCPU / ${spec.memoryGb} GiB but the allocation reports ${vcpus ?? "unknown"} vCPU / ${memoryMib} MiB`,
+						detail: `requested ${spec.vcpus} vCPU / ${spec.memoryGb} GiB but the allocation reports ${vcpus} vCPU / ${memoryMib} MiB`,
 					};
 				if (spec.diskGb === undefined) return { status: "honored" };
-				const rootDisk = config.image?.Oci?.rootDisk;
-				const diskSizeMib =
-					config.resources.diskSizeMib ??
-					(rootDisk?.kind === "managed" ? rootDisk.sizeMib : undefined);
-				if (diskSizeMib === undefined)
+				if (diskSizeMib == null)
 					throw new Error("Microsandbox reported no managed root disk for the allocation");
 				return diskSizeMib >= spec.diskGb * 1024
 					? { status: "honored" }
