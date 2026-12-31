@@ -113,16 +113,37 @@ export function runcloudCostEvidenceWith(
 				}),
 			});
 			const deadline = now() + DEADLINE_MS;
+			const accruingAtDeadline = (body?: unknown): ProviderCostEvidence =>
+				missing(
+					"provider_api_error",
+					"The sandbox's bill was still accruing at the capture deadline.",
+					body,
+				);
 			for (;;) {
 				let body: unknown;
+				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
-					body = await read(env.RUN_CLOUD_API_KEY, input.sandboxId);
+					// Bound each read by the time left, so a slow read cannot carry the capture past the
+					// deadline and into the harness's 30 s hook timeout, which would discard the result.
+					const pending = read(env.RUN_CLOUD_API_KEY, input.sandboxId);
+					pending.catch(() => {});
+					const expired = Symbol("deadline");
+					const outcome = await Promise.race([
+						pending,
+						new Promise<typeof expired>((resolve) => {
+							timer = setTimeout(() => resolve(expired), Math.max(0, deadline - now()));
+						}),
+					]);
+					if (outcome === expired) return accruingAtDeadline();
+					body = outcome;
 				} catch (error) {
 					const status = error instanceof RunCloudError ? ` (HTTP ${error.status})` : "";
 					return missing(
 						"provider_api_error",
 						`The sandbox cost read failed${status}: ${error instanceof Error ? error.message : String(error)}`,
 					);
+				} finally {
+					clearTimeout(timer);
 				}
 				const cost = runcloudSandboxCost(body);
 				if (cost instanceof type.errors) {
@@ -148,13 +169,7 @@ export function runcloudCostEvidenceWith(
 						...price(cost),
 					};
 				}
-				if (now() + POLL_MS > deadline) {
-					return missing(
-						"provider_api_error",
-						"The sandbox's bill was still accruing at the capture deadline.",
-						cost,
-					);
-				}
+				if (now() + POLL_MS > deadline) return accruingAtDeadline(cost);
 				await sleep(POLL_MS);
 			}
 		},
