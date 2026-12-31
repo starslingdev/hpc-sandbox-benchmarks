@@ -6,20 +6,25 @@
  * Env:
  *   BENCH_REPO_URL    Repo to clone (default: this repo, so the cloned producer matches the harness).
  *   BENCH_REPO_REF    Ref to check out (default: main; CI passes the commit SHA).
- *   BENCH_REPO_TOKEN  Token for cloning a private repo; stripped from the remote right after clone.
+ *   BENCH_REPO_TOKEN  Token for fetching a private repo; never written to the checkout config.
  */
 import type { Suite } from "@sandbox-benchmarks/schema";
-import { PTS_APT_DEPS } from "@sandbox-benchmarks/schema";
-import { MIN } from "./execute.ts";
+import { PTS_APT_DEPS, PTS_BAKED_ROOT } from "@sandbox-benchmarks/schema";
+import { MIN, shellQuote } from "./execute.ts";
 
 export const REPO_URL =
-	process.env.BENCH_REPO_URL || "https://github.com/starslingdev/sandbox-benchmarks";
+	process.env.BENCH_REPO_URL || "https://github.com/starslingdev/hpc-sandbox-benchmarks";
 export const REPO_REF = process.env.BENCH_REPO_REF || "main";
 const REPO_TOKEN = process.env.BENCH_REPO_TOKEN || "";
 
-const CLONE_URL = REPO_TOKEN
-	? REPO_URL.replace(/^https:\/\//, `https://x-access-token:${encodeURIComponent(REPO_TOKEN)}@`)
-	: REPO_URL;
+const cloneUrl = REPO_URL.replace(
+	/^https:\/\//,
+	`https://x-access-token:${encodeURIComponent(REPO_TOKEN)}@`,
+);
+const networkGit =
+	REPO_TOKEN && cloneUrl !== REPO_URL
+		? `git -c ${shellQuote(`url.${cloneUrl}.insteadOf=${REPO_URL}`)}`
+		: "git";
 
 // Resolved in-sandbox: images differ on user (root vs daytona), so the checkout lives under $HOME.
 export const DIR = '"$HOME/sandbox-benchmarks"';
@@ -37,6 +42,7 @@ const MISE_VERSION = "v2026.7.11";
 const MISE_SHA256_X64 = "d31578a16ae2708385249b439c95533068e04b9507a118e905aa6768905671fc";
 const MISE_SHA256_ARM64 = "e3cb3bf4795f494a0e9be3f69ee1464de9d12a991589f126035eebd973c17796";
 const NODE_VERSION = "22.23.1";
+const JC_VERSION = "1.25.7";
 const PNPM_VERSION = "10.34.5";
 const PTS_VERSION = "10.8.4";
 
@@ -64,9 +70,30 @@ export function setupSteps(suite: Suite, sourceRevision?: string): SetupStep[] {
 		},
 		{
 			label: "clone repo",
-			// Drop the token from the remote immediately so later steps can't leak it. Branch refs need
-			// the origin/ fallback: bare `checkout --detach <branch>` DWIMs a remote branch into -b mode.
-			script: `rm -rf ${DIR} && git clone "${CLONE_URL}" ${DIR} && cd ${DIR} && git remote set-url origin "${REPO_URL}" && (git checkout --detach "${ref}" 2>/dev/null || git checkout --detach "origin/${ref}") && git log -1 --oneline${sourceRevision ? ` && test "$(git rev-parse HEAD)" = "${sourceRevision}"` : ""}`,
+			// The producer uses the complete tree of one revision. Fetching its history copies every
+			// prior dataset into every sandbox. Retain clone semantics for relative refs and servers
+			// that do not advertise a requested commit. Only network commands receive credentials.
+			script: [
+				"set -eu",
+				`repo=${shellQuote(REPO_URL)}`,
+				`ref=${shellQuote(ref)}`,
+				`target=${DIR}`,
+				'rm -rf "$target"',
+				'git init -q "$target"',
+				'cd "$target"',
+				'git remote add origin "$repo"',
+				`if git check-ref-format --allow-onelevel "$ref" && ${networkGit} fetch --quiet --no-tags --depth=1 -- origin "$ref"; then`,
+				"  git checkout --quiet --detach FETCH_HEAD",
+				"else",
+				'  cd "$HOME"',
+				'  rm -rf "$target"',
+				`  ${networkGit} clone --quiet -- "$repo" "$target"`,
+				'  cd "$target"',
+				'  git checkout --detach "$ref" 2>/dev/null || git checkout --detach "origin/$ref"',
+				"fi",
+				"git log -1 --oneline",
+				...(sourceRevision ? [`test "$(git rev-parse HEAD)" = "${sourceRevision}"`] : []),
+			].join("\n"),
 			timeoutMs: 5 * MIN,
 		},
 		{
@@ -124,6 +151,19 @@ export function setupSteps(suite: Suite, sourceRevision?: string): SetupStep[] {
 		});
 	}
 
+	if (suite.setupJc) {
+		steps.push({
+			label: "setup jc",
+			script: [
+				'cd "$HOME"',
+				`if jc --version 2>/dev/null | grep -Fq "${JC_VERSION}"; then :; else mise use --global --yes jc@${JC_VERSION}; fi`,
+				`jc --version | grep -Fq "${JC_VERSION}"`,
+			].join(" && "),
+			timeoutMs: 5 * MIN,
+			retries: 2,
+		});
+	}
+
 	if (suite.setupPts) {
 		// Refresh the apt index and ensure PTS's build/runtime deps at runtime unconditionally. A baked
 		// image deliberately cleans /var/lib/apt/lists, while a stock-image provider must compile every
@@ -162,6 +202,20 @@ export function setupSteps(suite: Suite, sourceRevision?: string): SetupStep[] {
 	return steps;
 }
 
+/** Schedulable CPUs: GNU nproc honours OMP_* hints, which Modal sets to the CPU request, not the limit. */
+export const HOST_VCPUS_PROBE = "env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc";
+
+// PTS may install into a writable workspace separate from the baked profiles. Before setup,
+// the install directory can be absent. Its nearest existing parent is on the intended filesystem.
+const ptsDiskBlocks = [
+	`disk_src="\${PTS_TEST_INSTALL_ROOT_PATH:-\${PTS_USER_PATH_OVERRIDE:-}}"`,
+	`if [ -z "$disk_src" ]; then disk_src=${PTS_BAKED_ROOT}; [ -d "$disk_src" ] || disk_src="$HOME"; fi`,
+	'while [ ! -d "$disk_src" ]; do disk_src=$(dirname -- "$disk_src"); done',
+	'df -Pk -- "$disk_src"',
+].join("\n");
+
+export const PTS_FREE_DISK_KB = `${ptsDiskBlocks} | awk 'NR==2 {print $4}'`;
+
 /**
  * Captures the sandbox's actual specs into benchmark-results/observed-specs.json before the suite
  * runs, so the normalizer reads it with the other results. nproc / /proc/meminfo see the HOST on
@@ -170,7 +224,7 @@ export function setupSteps(suite: Suite, sourceRevision?: string): SetupStep[] {
  */
 export const OBSERVED_SPECS_SCRIPT = [
 	`cd ${DIR} && mkdir -p benchmark-results`,
-	"host_vcpus=$(nproc)",
+	`host_vcpus=$(${HOST_VCPUS_PROBE})`,
 	`host_memory_gb=$(awk '/^MemTotal:/ { printf "%.2f", $2 / 1048576 }' /proc/meminfo)`,
 	'vcpus=$host_vcpus; memory_gb=$host_memory_gb; limited=""',
 	"if [ -f /sys/fs/cgroup/cpu.max ]; then",
@@ -180,15 +234,10 @@ export const OBSERVED_SPECS_SCRIPT = [
 	"if [ -f /sys/fs/cgroup/memory.max ] && grep -qv max /sys/fs/cgroup/memory.max; then",
 	`  memory_gb=$(awk '{ printf "%.2f", $1 / 1073741824 }' /sys/fs/cgroup/memory.max) && limited=1`,
 	"fi",
-	// Report the disk the benchmark actually writes to, not the sandbox root: the PTS data dir when it
-	// exists (on Blaxel that's the mounted 40 GiB volume; on baked-image providers it's on the root fs,
-	// so identical to `/`), else `/` (a stock gVisor root pre-PTS — Modal). Keep this dir in sync with
-	// the harness disk gate and the blaxel volume mount path.
-	`disk_src=/var/lib/phoronix-test-suite; [ -d "$disk_src" ] || disk_src=/`,
 	// gVisor (Modal) reports the root as 2^63 bytes — a "no limit" sentinel, not a size. Emit diskGb only
 	// when df's answer is plausible for a sandbox (positive, < 100 TB); a sentinel, a failed df, or
 	// a non-numeric column all leave it unset as unknown.
-	`disk_gb=$(df -Pk "$disk_src" | awk 'NR==2 && $2 + 0 > 0 && $2 / 1048576 < 100000 { printf "%.1f", $2 / 1048576 }')`,
+	`disk_gb=$(${ptsDiskBlocks} | awk 'NR==2 && $2 + 0 > 0 && $2 / 1048576 < 100000 { printf "%.1f", $2 / 1048576 }')`,
 	`cpu_model=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -1 || true)`,
 	"kernel=$(uname -r)",
 	`os=$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"' || true)`,
@@ -201,7 +250,7 @@ export const OBSERVED_SPECS_SCRIPT = [
 	"isolation_collect",
 	"isolation_classify",
 	"set -e",
-	"user=$(id -un)",
+	'user=$(id -un 2>/dev/null) || user="uid-$(id -u)"',
 	String.raw`esc() { printf '%s' "$1" | sed 's/["\\]/\\&/g'; }`,
 	"{",
 	`  printf '{"vcpus":%s,"memoryGb":%s' "$vcpus" "$memory_gb"`,

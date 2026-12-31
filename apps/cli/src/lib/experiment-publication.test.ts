@@ -34,6 +34,7 @@ import {
 	writeImmutableJson,
 } from "./experiment-artifacts.ts";
 import { planExperiment } from "./experiment-plan.ts";
+import { aggregatePublication } from "./publication.ts";
 
 const root = mkdtempSync(join(tmpdir(), "experiment-publication-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -41,7 +42,7 @@ const sha = "a".repeat(40);
 const metricId = "node_web_tooling_runs_per_s";
 const profileXml = readFileSync(
 	new URL(
-		"../../../../packages/results/src/lib/__fixtures__/daytona-vm/pts_node-web-tooling.xml",
+		"../../../../packages/results/src/lib/__fixtures__/daytona-vm-zen5/pts_node-web-tooling.xml",
 		import.meta.url,
 	),
 	"utf8",
@@ -538,16 +539,16 @@ test("short trials and Value-only aggregates retain diagnostic coverage and cann
 		],
 		["better-auth-two-passes", { suite: "realworld-better-auth", passes: 2 }],
 	] as const) {
+		// In-process: the bin writes exactly this coverage and prints exactly these lines, and the
+		// spawned CLI contract is covered end to end above; seven extra processes proved nothing more.
 		const f = fixture(name, options);
-		const result = invoke("aggregate-experiment", [f.planFile, f.attemptsRoot, f.candidate]);
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain("passes=");
-		const report = JSON.parse(readFileSync(join(f.candidate, "coverage.json"), "utf8"));
+		const aggregation = aggregatePublication(f.planFile, f.attemptsRoot, {});
+		expect(aggregation.run).toBeUndefined();
+		expect(describeIncompleteExperiment(aggregation).join("\n")).toContain("passes=");
+		const report = aggregation.coverage;
 		expect(report.complete).toBe(false);
 		expect(report.cells).toHaveLength(4);
 		expect(report.cells.every((cell: { status: string }) => cell.status === "failed")).toBe(true);
-		expect(existsSync(join(f.candidate, "index.json"))).toBe(false);
-		expect(existsSync(f.dataset)).toBe(false);
 	}
 }, 20_000);
 
@@ -574,14 +575,13 @@ test("a valid Run digest cannot substitute changed samples or another provider's
 		],
 	] as const) {
 		const f = fixture(name, { changeMetric });
-		const result = invoke("aggregate-experiment", [f.planFile, f.attemptsRoot, f.candidate]);
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain("unverified");
-		expect(existsSync(join(f.candidate, "index.json"))).toBe(false);
+		const aggregation = aggregatePublication(f.planFile, f.attemptsRoot, {});
+		expect(aggregation.run).toBeUndefined();
+		expect(describeIncompleteExperiment(aggregation).join("\n")).toContain("unverified");
 	}
 }, 20_000);
 
-test("partial aggregation retains proven metrics from incomplete suites and rejects unresolved evidence", () => {
+test("partial aggregation retains proven metrics from incomplete suites and withholds only the provider with unresolved evidence", () => {
 	const f = fixture("partial-metrics", {
 		suite: "realworld-better-auth",
 		changeMetric(metric) {
@@ -602,23 +602,55 @@ test("partial aggregation retains proven metrics from incomplete suites and reje
 			.flatMap((provider) => provider.metrics)
 			.every((metric) => metric.samples.every((sample) => sample > 0)),
 	).toBe(true);
-	expect(aggregateExperiment(plan, attempts.slice(1), { allowPartial: true }).run).toBeUndefined();
 	const first = attempts[0];
 	if (!first) throw new Error("missing fixture attempt");
-	first.evidence.cleanup = "unresolved";
-	const blocked = aggregateExperiment(plan, attempts, { allowPartial: true });
-	expect(blocked.run).toBeUndefined();
-	expect(blocked.publicationBlockers).toContain(`unresolved cleanup: ${first.evidence.id}`);
-	// Without --allow-partial the same blockers say why partial publication would not help either,
-	// and they lead the report so a truncated metric shortfall cannot bury them.
-	const strict = aggregateExperiment(plan, attempts);
-	expect(strict.publicationBlockers).toEqual(blocked.publicationBlockers);
-	expect(describeIncompleteExperiment(strict)[0]).toBe(
-		`publication blocked: unresolved cleanup: ${first.evidence.id}`,
-	);
-	expect(aggregateExperiment(plan, attempts.slice(1)).publicationBlockers).toEqual([
-		"missing attempts: 1 cell(s)",
+	const owner = plan.cells.find((cell: { id: string }) => cell.id === first.evidence.cellId)
+		?.provider as string;
+	const other = owner === "e2b" ? "novita" : "e2b";
+	const withheldOnly = (run: typeof partial) => {
+		const cells = run?.experiment?.partial?.cells ?? [];
+		expect(
+			cells.filter((c) => c.provider === owner).every((c) => c.retainedMetrics.length === 0),
+		).toBe(true);
+		expect(
+			cells.filter((c) => c.provider === other).every((c) => c.retainedMetrics.length === 9),
+		).toBe(true);
+		const providers = run?.providers ?? [];
+		expect(providers.find((p) => p.providerId === owner)?.metrics).toEqual([]);
+		expect(providers.find((p) => p.providerId === owner)?.gaps.at(-1)?.reason).toStartWith(
+			`Publication withheld for ${owner}: `,
+		);
+		expect(providers.find((p) => p.providerId === other)?.metrics.length).toBeGreaterThan(0);
+	};
+	// A lost attempt artifact withholds its own provider; the other provider still publishes.
+	const lost = aggregateExperiment(plan, attempts.slice(1), { allowPartial: true });
+	expect(lost.withheldProviders).toEqual([
+		{ provider: owner, reasons: ["missing attempts: 1 cell(s)"] },
 	]);
+	withheldOnly(lost.run);
+	first.evidence.cleanup = "unresolved";
+	const withheld = aggregateExperiment(plan, attempts, { allowPartial: true });
+	expect(withheld.publicationBlockers).toBeUndefined();
+	expect(withheld.withheldProviders).toEqual([
+		{ provider: owner, reasons: [`unresolved cleanup: ${first.evidence.id}`] },
+	]);
+	withheldOnly(withheld.run);
+	// Without --allow-partial nothing publishes; the withholding still leads the report so a
+	// truncated metric shortfall cannot bury it.
+	const strict = aggregateExperiment(plan, attempts);
+	expect(strict.run).toBeUndefined();
+	expect(strict.withheldProviders).toEqual(withheld.withheldProviders);
+	expect(describeIncompleteExperiment(strict)[0]).toBe(
+		`publication withheld for ${owner}: unresolved cleanup: ${first.evidence.id}`,
+	);
+	// When the only provider with measurements is withheld, nothing verified remains to publish.
+	const onlyOwner = attempts.filter(
+		(a) =>
+			plan.cells.find((cell: { id: string }) => cell.id === a.evidence.cellId)?.provider === owner,
+	);
+	expect(
+		aggregateExperiment(plan, onlyOwner, { allowPartial: true }).publicationBlockers,
+	).toContain("no verified measurements");
 	first.evidence.cleanup = "confirmed";
 	first.evidence.planDigest = `sha256:${"b".repeat(64)}`;
 	expect(aggregateExperiment(plan, attempts, { allowPartial: true }).run).toBeUndefined();
@@ -655,11 +687,22 @@ test("later cleanup evidence unblocks partial promotion without restoring failed
 		},
 	});
 	const args = [f.planFile, f.attemptsRoot, f.candidate, "--allow-partial"];
-	expect(invoke("aggregate-experiment", args).exitCode).toBe(1);
+	// Unresolved, the cleanup withholds e2b alone: novita still publishes, e2b retains nothing.
+	const before = invoke("aggregate-experiment", args);
+	expect(before.exitCode).toBe(0);
+	expect(before.stderr.toString()).toContain(
+		`publication withheld for e2b: unresolved cleanup: ${id}`,
+	);
+	const candidate = join(f.candidate, "runs", `${f.runId}.json`);
+	const withheldRun = parseRun(JSON.parse(readFileSync(candidate, "utf8")));
+	expect(withheldRun.experiment?.cleanupRecoveries).toBeUndefined();
+	expect(withheldRun.providers.find((p) => p.providerId === "e2b")?.metrics).toEqual([]);
+	expect(
+		withheldRun.providers.find((p) => p.providerId === "novita")?.metrics.length,
+	).toBeGreaterThan(0);
 	const recoveryFile = join(directory, "cleanup-recovery.json");
 	writeImmutableJson(recoveryFile, recovery);
 	expect(invoke("aggregate-experiment", args).exitCode).toBe(0);
-	const candidate = join(f.candidate, "runs", `${f.runId}.json`);
 	const run = parseRun(JSON.parse(readFileSync(candidate, "utf8")));
 	expect(run.experiment?.cleanupRecoveries).toEqual([recovery]);
 	expect(run.experiment?.partial?.cells.find((c) => c.id === id)).toMatchObject({
@@ -668,6 +711,7 @@ test("later cleanup evidence unblocks partial promotion without restoring failed
 	});
 	const promote = [candidate, f.dataset, f.planFile, f.attemptsRoot, "--allow-partial"];
 	expect(invoke("promote", promote).exitCode).toBe(0);
+	const verified = () => aggregatePublication(f.planFile, f.attemptsRoot, { allowPartial: true });
 	expect(readFileSync(evidenceFile, "utf8")).toBe(original);
 	// Neither a different sandbox nor an unbound attestation may release the gate.
 	for (const changed of [
@@ -676,10 +720,13 @@ test("later cleanup evidence unblocks partial promotion without restoring failed
 		{ ...recovery, sourceSha: "b".repeat(40) },
 		{ ...recovery, planDigest: `sha256:${"b".repeat(64)}` },
 	]) {
+		// Both bins publish only what aggregatePublication verifies, so each tamper is checked in
+		// process; the spawned aggregate + promote above already cover the CLI contract.
 		writeFileSync(recoveryFile, JSON.stringify(changed));
-		expect(invoke("aggregate-experiment", args).exitCode).toBe(1);
-		expect(invoke("promote", promote).exitCode).toBe(1);
+		expect(verified).toThrow(/^cleanup recovery /);
 	}
 	rmSync(recoveryFile);
-	expect(invoke("promote", promote).exitCode).toBe(1);
+	expect(verified().withheldProviders).toEqual([
+		{ provider: "e2b", reasons: [`unresolved cleanup: ${id}`] },
+	]);
 }, 20_000);

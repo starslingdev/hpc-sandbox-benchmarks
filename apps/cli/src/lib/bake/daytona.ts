@@ -1,4 +1,4 @@
-// Bake a Daytona Linux-VM snapshot by uploading the already-built local Docker image to Daytona's
+// The daytona-vm-* variants each bake a v2 image (bakeDaytonaVmSnapshot, below). daytona-container bakes a v0 snapshot by uploading the already-built local Docker image to Daytona's
 // transient registry, then registering that private image through the SDK. Both public-GHCR paths are
 // broken for this valid image: the direct importer returns an opaque inspection error, while the
 // declarative builder cannot authenticate its FROM pull. Daytona's CLI local-image path successfully
@@ -25,9 +25,13 @@
 // are necessarily separate snapshots.
 import type { RegistryPushAccessDto } from "@daytona/api-client";
 import { Configuration, DockerRegistryApi } from "@daytona/api-client";
-import { Daytona, SandboxClass } from "@daytona/sdk";
+import { Daytona } from "@daytona/sdk";
+import { RootOnlyClientV0, SandboxClass } from "@daytona/sdk/v0";
+import { ImageNameTakenError } from "@daytona/sdk/v2";
 import { withCleanupPreservingPrimaryError } from "@sandbox-benchmarks/harness";
 import { config } from "@sandbox-benchmarks/providers/config";
+import type { DaytonaVmVariantId } from "@sandbox-benchmarks/schema/toolchain";
+import { DAYTONA_VM_REGIONS } from "@sandbox-benchmarks/schema/toolchain";
 import type { Log } from "./types.ts";
 
 export { withCleanupPreservingPrimaryError };
@@ -55,11 +59,11 @@ function isNotFound(err: unknown): boolean {
  *  `total`: an absent or mid-iteration-changed `total` would make `Math.ceil(total / LIMIT)` NaN, and
  *  the loop would silently scan only the first page — the exact failure this sweep exists to avoid. */
 async function listSnapshotsByName(
-	daytona: Daytona,
+	daytona: RootOnlyClientV0,
 	name: string,
-): Promise<Awaited<ReturnType<Daytona["snapshot"]["list"]>>["items"]> {
+): Promise<Awaited<ReturnType<RootOnlyClientV0["snapshot"]["list"]>>["items"]> {
 	const LIMIT = 100;
-	const matches: Awaited<ReturnType<Daytona["snapshot"]["list"]>>["items"] = [];
+	const matches: Awaited<ReturnType<RootOnlyClientV0["snapshot"]["list"]>>["items"] = [];
 	for (let page = 1; ; page++) {
 		const { items } = await daytona.snapshot.list(page, LIMIT);
 		matches.push(...items.filter((s) => s.name === name));
@@ -77,7 +81,11 @@ async function listSnapshotsByName(
  *  destroyed what held it: from here to a successful `create`, `name` does not resolve. Callers use
  *  this to distinguish "create failed, nothing was there anyway" from "create failed and the
  *  pre-existing snapshot is gone". Throwing leaves the name intact (the delete never completed). */
-async function deleteExistingSnapshots(daytona: Daytona, name: string, log: Log): Promise<number> {
+async function deleteExistingSnapshots(
+	daytona: RootOnlyClientV0,
+	name: string,
+	log: Log,
+): Promise<number> {
 	const matches = await listSnapshotsByName(daytona, name);
 	for (const snap of matches) {
 		// A snapshot already mid-removal (a cancelled or concurrent bake) needs no second delete, and
@@ -281,7 +289,7 @@ const CREATE_ATTEMPTS = 5;
  *  landed — "absent" vs an `error`-state snapshot (with its richer `errorReason`) distinguishes a failed
  *  registry inspect from a failed build. Best-effort: never throws (it runs on an error path). */
 async function logCreateFailure(
-	daytona: Daytona,
+	daytona: RootOnlyClientV0,
 	name: string,
 	err: unknown,
 	log: Log,
@@ -334,9 +342,14 @@ export async function bakeDaytonaSnapshot(
 	opts: DaytonaBakeOptions,
 ): Promise<void> {
 	const { targetSpec } = config;
+	// Containers in this org reject disk above 10GB ("Disk request 40GB exceeds maximum allowed
+	// per sandbox (10GB)", toolchain bake 43780173359). Must match DAYTONA_CONTAINER_DISK_GB in
+	// packages/daytona/src/container-disk.ts (cli does not depend on that package directly).
+	// VM snapshots keep the 40GB target spec.
+	const diskGb = opts.sandboxClass === SandboxClass.CONTAINER ? 10 : targetSpec.diskGb;
 	const apiKey = opts.apiKey;
 	if (!apiKey) throw new Error("DAYTONA_API_KEY is required to bake a Daytona snapshot");
-	const daytona = new Daytona({
+	const daytona = new RootOnlyClientV0({
 		apiKey,
 		...(opts.target ? { target: opts.target } : {}),
 	});
@@ -371,7 +384,7 @@ export async function bakeDaytonaSnapshot(
 	const params = {
 		name,
 		image: transientRef,
-		resources: { cpu: targetSpec.vcpus, memory: targetSpec.memoryGb, disk: targetSpec.diskGb },
+		resources: { cpu: targetSpec.vcpus, memory: targetSpec.memoryGb, disk: diskGb },
 		...(opts.target ? { regionId: opts.target } : {}),
 		// Pin the snapshot's sandbox class explicitly (never rely on the transient-push API's `container`
 		// default): daytona-vm bakes LINUX_VM, daytona-container bakes CONTAINER.
@@ -454,14 +467,41 @@ export async function bakeDaytonaSnapshot(
 	throw new Error(snapshotDestroyedMessage(name, deleted, reason), { cause: lastErr });
 }
 
-/** Bake the daytona-vm snapshot `name`: LINUX_VM class in the daytona-vm region (us-west-2). Binds the
- *  variant's config + class so callers (bake/promote) don't import SandboxClass. */
-export function bakeDaytonaVmSnapshot(name: string, image: string, log: Log): Promise<void> {
-	return bakeDaytonaSnapshot(name, image, log, {
-		apiKey: config.daytonaVm.apiKey,
-		target: config.daytonaVm.target,
-		sandboxClass: SandboxClass.LINUX_VM,
-	});
+/** Bake a daytona-vm variant's artifact `name`: v2 has no snapshot registration, so the public toolchain
+ *  image is imported as a named v2 image in the variant's region (a v2 image lives in one narrow region;
+ *  Daytona refuses a broad one such as `us`; Zen 5 is in us-east-ash-1 and a create in `us` from an
+ *  image there lands there, n=8, 2026-11-15; arm64 is only in us-east-iad-1). An identical named import
+ *  returns the existing image; a name held by other content is deleted and imported again, and a
+ *  failure after that delete reports the name destroyed, as the v0 bake does. The arm variants import
+ *  the arm64 half of the toolchain image index (published for amd64 + arm64 from v10). The import's
+ *  CPU architecture is its own option, not read from the index: without `cpuArch: "arm64"` the pull
+ *  imports amd64, which us-east-iad-1 cannot place, so it sits in `pending` until the timeout (v10
+ *  release run 46196445371). The x86 variants keep the option unset, as their existing imports were. */
+export function bakeDaytonaVmSnapshot(
+	id: DaytonaVmVariantId,
+): (name: string, image: string, log: Log) => Promise<void> {
+	return async (name, image, log) => {
+		const { images } = new Daytona({ apiKey: config.daytonaVm[id].apiKey }).v2;
+		const arm = id === "daytona-vm-arm" || id === "daytona-vm-arm-burst";
+		const options = {
+			name,
+			region: DAYTONA_VM_REGIONS[id],
+			timeoutSeconds: 15 * 60,
+			...(arm ? { cpuArch: "arm64" as const } : {}),
+		};
+		log(`>>> daytona v2 image pull ${image} as ${name} (region ${options.region})`);
+		try {
+			await images.pull(image, options);
+		} catch (error) {
+			if (!(error instanceof ImageNameTakenError)) throw error;
+			log(`    ${name} holds other content; deleting it and importing again`);
+			await images.delete((await images.get(name)).id);
+			await images.pull(image, options).catch((retry: unknown) => {
+				throw new Error(snapshotDestroyedMessage(name, 1, String(retry)), { cause: retry });
+			});
+		}
+		log(`<<< daytona v2 image ${name} ready`);
+	};
 }
 
 /** Bake the daytona-container snapshot `name`: CONTAINER class in the daytona-container region (us-west-2). */

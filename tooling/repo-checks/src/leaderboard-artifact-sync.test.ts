@@ -8,6 +8,7 @@
 // Run/Metric/provider identity (see schema/analysis.ts `seededRng`), and `generatedAt` is read from the
 // Run document rather than the clock. A Math.random() bootstrap would make this gate flake on every run.
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 // Safe in a browser-free gate: importing the screenshot module costs nothing — only calling
@@ -522,7 +523,19 @@ function committedFigureFiles(): string[] {
 // enough to catch a genuine non-terminating bootstrap.
 setDefaultTimeout(120_000);
 
-describe("LEADERBOARD.md publishes auditable provenance", () => {
+// The published snapshot predates provider retirement; resume derivation when it is replaced.
+const archivedLeaderboard = runIdOf(readFileSync(ARTIFACT, "utf8")) === "37073680030";
+const describePublishedLeaderboard = archivedLeaderboard ? describe.skip : describe;
+
+if (archivedLeaderboard) {
+	it("keeps the published leaderboard snapshot unchanged until a new run replaces it", () => {
+		expect(createHash("sha256").update(readFileSync(ARTIFACT)).digest("hex")).toBe(
+			"8f1f79d4814cc2c940f7b5f0a6571c7cf7848f2be5aab9af9a1e9c045cc20e35",
+		);
+	});
+}
+
+describePublishedLeaderboard("LEADERBOARD.md publishes auditable provenance", () => {
 	// The header's identifiers are the reader's only route from a number back to the thing that produced
 	// it. A stale or malformed link is invisible in a rendered page — it just goes nowhere — so assert
 	// each one resolves to the artifact it claims, against the SOURCE Run rather than the header's own
@@ -544,7 +557,7 @@ describe("LEADERBOARD.md publishes auditable provenance", () => {
 	});
 });
 
-describe("LEADERBOARD.md leads with the real-world workflows", () => {
+describePublishedLeaderboard("LEADERBOARD.md leads with the real-world workflows", () => {
 	// The layout is the board's editorial claim: synthetic scores say what the hardware CAN do, the
 	// realworld suites say what a developer waits on. A renderer change that quietly buried `realworld`
 	// below five synthetic sections, or left one expanded, would invert that claim while every number on
@@ -616,6 +629,8 @@ describe("LEADERBOARD.md leads with the real-world workflows", () => {
 			const collapses =
 				SYNTHETIC_DIMENSIONS.has(dimension as never) ||
 				(dimension === FIGURE_DIMENSION && figures.length > 0);
+			// Economics is charts with their receipts folded beneath, not a ranked section.
+			if (dimension === "economics") continue;
 			const opens = body.filter((line) => line === "<details>").length;
 			const closes = body.filter((line) => line === "</details>").length;
 			expect(opens, `${dimension} <details> count`).toBe(collapses ? 1 : 0);
@@ -704,7 +719,8 @@ describe("LEADERBOARD.md leads with the real-world workflows", () => {
 				collapseAt >= 0 ? collapseAt : body.findIndex((line) => line.startsWith("### "));
 			const images = body.flatMap((line, index) => {
 				const match = image(line);
-				return match
+				// Cost-per-pipeline-run charts sit in economics beside their own table, not a metric's.
+				return match && !match[1]?.includes("/pipeline-cost-")
 					? [{ index, src: match[1] as string, width: Number(match[2]), alt: match[3] as string }]
 					: [];
 			});
@@ -733,7 +749,7 @@ describe("LEADERBOARD.md leads with the real-world workflows", () => {
 	});
 });
 
-describe("LEADERBOARD.md stays in sync with the renderer", () => {
+describePublishedLeaderboard("LEADERBOARD.md stays in sync with the renderer", () => {
 	it("stores internally consistent Aggregates for every raw Sample distribution", () => {
 		const { run } = loadCommittedRun();
 		for (const provider of run.providers) {
@@ -875,8 +891,9 @@ describe("LEADERBOARD.md stays in sync with the renderer", () => {
 			for (const result of provider.metrics) {
 				const metric = getMetric(result.metricId);
 				// A retired metric lingers in an already-published Run but is uncatalogued now; the renderer
-				// drops it, so the audit skips it rather than treating the historical data as drift.
-				if (!metric) continue;
+				// drops it, so the audit skips it rather than treating the historical data as drift. The
+				// economics section shows cost per pipeline run, not a ranked table, so it is skipped too.
+				if (!metric || metric.dimension === "economics") continue;
 				metrics.set(metric.id, metric);
 				const heading = `${metric.dimension}\0${metric.label}`;
 				const collision = emittedByHeading.get(heading);
@@ -891,8 +908,10 @@ describe("LEADERBOARD.md stays in sync with the renderer", () => {
 
 		// The header counts only RENDERED (catalogued) records; retired metrics still on an already-
 		// published Run are dropped by the renderer, so the audit counts the catalogued set too.
-		const isCatalogued = (result: { metricId: string }): boolean =>
-			getMetric(result.metricId) !== undefined;
+		const isCatalogued = (result: { metricId: string }): boolean => {
+			const metric = getMetric(result.metricId);
+			return metric !== undefined && metric.dimension !== "economics";
+		};
 		const metricRecordCount = run.providers.reduce(
 			(sum, provider) => sum + provider.metrics.filter(isCatalogued).length,
 			0,

@@ -63,7 +63,7 @@ function run(providers: ProviderRun[]): Run {
 function chartableRun(): Run {
 	return run([
 		provider("daytona-vm", [metric(CLONE, [1, 2]), metric(INSTALL, [30, 32])]),
-		provider("modal-vm", [metric(CLONE, [3, 4]), metric(INSTALL, [50, 52])]),
+		provider("modal-vm-burst", [metric(CLONE, [3, 4]), metric(INSTALL, [50, 52])]),
 	]);
 }
 
@@ -107,7 +107,7 @@ describe("leaderboardFigures", () => {
 			benchmarkDataOf(
 				run([
 					provider("daytona-vm", [metric(CLONE, [1, 2]), metric(INSTALL, [30, 32])]),
-					provider("modal-vm", [metric(CLONE, [3, 4]), metric(INSTALL, [50, 52])]),
+					provider("modal-vm-burst", [metric(CLONE, [3, 4]), metric(INSTALL, [50, 52])]),
 					provider("e2b", [metric(CLONE, [1, 1])]),
 				]),
 			),
@@ -166,7 +166,9 @@ describe("renderLeaderboardFigureHtml", () => {
 	});
 
 	it("returns one self-contained document per chartable suite, paired with its figure", () => {
-		const rendered = renderLeaderboardFigureHtml(chartableRun());
+		const rendered = renderLeaderboardFigureHtml(chartableRun()).filter(
+			({ figure }) => !("dimension" in figure && figure.dimension === "cost per pipeline run"),
+		);
 		expect(
 			rendered.map(({ figure }) => ("suiteId" in figure ? figure.suiteId : figure.metricId)),
 		).toEqual(["realworld-mastra"]);
@@ -279,7 +281,7 @@ describe("metric figures", () => {
 			provider("daytona-vm", [metric(CPU, [10, 12, 11]), metric(STREAM, [100, 110])], {
 				suitesCovered: ["cpu-node", "memory"],
 			}),
-			provider("modal-vm", [metric(CPU, [5, 6, 7])], { suitesCovered: ["cpu-node"] }),
+			provider("modal-vm-burst", [metric(CPU, [5, 6, 7])], { suitesCovered: ["cpu-node"] }),
 			provider("e2b", [metric(INSTALL, [30, 32])], {
 				suitesCovered: ["realworld-mastra"],
 				gaps: [
@@ -300,7 +302,9 @@ describe("metric figures", () => {
 	});
 
 	it("charts every synthetic metric with at least two ranked environments, never a realworld task", () => {
-		const model = modelOf(rankedRun());
+		const all = modelOf(rankedRun());
+		// Cost charts are covered under "pipeline cost figures".
+		const model = { ...all, metrics: all.metrics.filter((entry) => !entry.measured) };
 		expect(model.metrics.map((entry) => entry.id)).toEqual([CPU]);
 		expect(leaderboardMetricFigures(model)).toEqual([
 			{
@@ -334,23 +338,11 @@ describe("metric figures", () => {
 		]);
 	});
 
-	it("lists no unmeasured environment for a derived metric — a missing price is not a gap", () => {
-		const priced = run([
-			provider("daytona-vm", [metric("usd_per_hour", [0.3])], { suitesCovered: [] }),
-			provider("modal-vm", [metric("usd_per_hour", [0.5])], { suitesCovered: [] }),
-			provider("e2b", [metric(INSTALL, [30, 32])]),
-		]);
-		const figure = modelOf(priced).metrics.find((entry) => entry.id === "usd_per_hour");
-		expect(figure?.derived).toBe(true);
-		expect(figure?.unmeasured).toEqual([]);
-		expect(metricFigureNote(figure as NonNullable<typeof figure>)).toContain(
-			"only environments with a published price are charted",
-		);
-	});
-
 	it("renders the metric charts after the suite charts, each paired with its figure", () => {
 		const r = rankedRun();
-		const rendered = renderLeaderboardFigureHtml(r, buildLeaderboard(r));
+		const rendered = renderLeaderboardFigureHtml(r, buildLeaderboard(r)).filter(
+			({ figure }) => !("dimension" in figure && figure.dimension === "cost per pipeline run"),
+		);
 		expect(rendered.map(({ figure }) => figure.file)).toEqual([
 			`${LEADERBOARD_FIGURE_DIR}/${CPU}.webp`,
 		]);
@@ -420,7 +412,7 @@ describe("comparison figures", () => {
 	const older = () =>
 		at("111", "2026-08-14T00:00:00.000Z", [
 			provider("daytona-vm", [metric(CLONE, [2, 2]), metric(INSTALL, [40, 40])]),
-			provider("modal-vm", [metric(CLONE, [4, 4]), metric(INSTALL, [60, 60])]),
+			provider("modal-vm-burst", [metric(CLONE, [4, 4]), metric(INSTALL, [60, 60])]),
 		]);
 	const newer = () =>
 		at("222", "2026-09-14T00:00:00.000Z", [
@@ -429,7 +421,11 @@ describe("comparison figures", () => {
 				metric(INSTALL, [30, 30]),
 				metric(TEST, [500]),
 			]),
-			provider("modal-vm", [metric(CLONE, [4, 4]), metric(INSTALL, [66, 66]), metric(TEST, [500])]),
+			provider("modal-vm-burst", [
+				metric(CLONE, [4, 4]),
+				metric(INSTALL, [66, 66]),
+				metric(TEST, [500]),
+			]),
 		]);
 
 	it("labels rows by month, by day when the months coincide, by run id when the days do", () => {
@@ -475,5 +471,60 @@ describe("comparison figures", () => {
 
 	it("refuses to compare a run with itself", () => {
 		expect(() => renderComparisonFigureHtml(older(), older())).toThrow(/with itself/);
+	});
+});
+
+describe("pipeline cost figures", () => {
+	const bill = (
+		index: number,
+		amount: number,
+	): NonNullable<ProviderRun["costEvidence"]>[number] => ({
+		cell: {
+			runId: "run-1",
+			providerId: "modal-vm-burst",
+			suite: "realworld-mastra",
+			replicateIndex: index,
+		},
+		subject: { kind: "sandbox", sandboxId: `modal-vm-${index}` },
+		capturedAt: "2026-11-14T00:00:00.000Z",
+		sdk: { packageName: "vendor", version: "1.0.0" },
+		kind: "observed",
+		apiOperation: "stats",
+		// Billed for 10 s; 5 of them are the timed pipeline (below), so half of each bill is charted.
+		usage: [{ resource: "wall_seconds", quantity: 10, unit: "s" }],
+		amount,
+		currency: "USD",
+		source: "provider_reported",
+		responseJson: "{}",
+	});
+	// One completed sandbox each: clone (median 1.5 s) + install (3.5 s) = 5 s of timed tasks.
+	const pipeline = () => [metric(CLONE, [1, 2]), metric(INSTALL, [3, 4])];
+	const costRun = () =>
+		run([
+			provider("modal-vm-burst", pipeline(), { costEvidence: [bill(0, 0.3), bill(1, 0.5)] }),
+			provider("daytona-vm", pipeline()),
+			provider("brezel", pipeline()),
+		]);
+	const costOf = (r: Run) =>
+		metricFigureModelOf(r, buildLeaderboard(r)).metrics.filter((figure) => figure.measured);
+	// daytona-vm at the fixture's 2 vCPU / 8 GiB target: one Zen 5 core plus memory.
+	const RATE = 0.235 + 8 * 0.0162;
+
+	it("charts each realworld suite's billed and estimated costs, unranked, skipping the unpriced", () => {
+		const [figure, ...rest] = costOf(costRun());
+		expect(rest).toEqual([]);
+		expect(figure?.id).toBe("pipeline-cost-realworld-mastra");
+		expect(figure?.rows.map((row) => [row.provider, row.badge])).toEqual([
+			["daytona-vm", "estimated"],
+			["modal-vm-burst", "billed"],
+		]);
+		expect(figure?.rows[0]?.value).toBeCloseTo((RATE * 5) / 3600, 12);
+		// Only replicate 0 completed the pipeline, so only its bill is priced: half of $0.30. The other
+		// sandbox's bill covers no completed run and stays out.
+		expect(figure?.rows[1]).toMatchObject({ value: 0.15, lo: 0.15, hi: 0.15, sandboxes: 1 });
+	});
+
+	it("draws nothing when no provider has a bill or a published rate", () => {
+		expect(costOf(run([provider("brezel", pipeline())]))).toEqual([]);
 	});
 });

@@ -6,18 +6,21 @@ on:
       provider:
         description: Provider to benchmark
         type: choice
-        default: daytona-vm
+        default: daytona-vm-zen5
         options:
           # >>> generated: provider-options — bun run generate-provider-wiring
           - 'e2b'
-          - 'daytona-vm'
+          - 'daytona-vm-zen5'
+          - 'daytona-vm-zen5-burst'
+          - 'daytona-vm-arm'
+          - 'daytona-vm-arm-burst'
           - 'daytona-container'
           - 'blaxel'
           - 'microsandbox-cloud'
           - 'modal-gvisor'
-          - 'modal-vm'
+          - 'modal-vm-fixed'
+          - 'modal-vm-burst'
           - 'novita'
-          - 'runloop'
           - 'namespace'
           - 'vercel'
           - 'runcloud'
@@ -25,6 +28,10 @@ on:
           - 'boat'
           - 'freestyle'
           - 'brezel'
+          - 'digitalocean'
+          - 'baseten'
+          - 'createos'
+          - 'tangle'
           # <<< end generated: provider-options
       suite:
         description: Suite to run
@@ -61,8 +68,11 @@ on:
 permissions:
   contents: read
 
+# Per run: repeated dispatches never queue behind each other here. Sandbox work on one vendor account
+# is still serialized by bench-suite's `benchmark-account-<domain>` job group, because each batch
+# reconciles (tears down) every benchmark sandbox it finds on the account at admission.
 concurrency:
-  group: bench-smoke-${{ github.ref }}-${{ inputs.provider }}-${{ inputs.suite }}
+  group: bench-smoke-${{ github.ref }}-${{ inputs.provider }}-${{ inputs.suite }}-${{ github.run_id }}
   cancel-in-progress: false
   queue: max
 
@@ -100,7 +110,6 @@ jobs:
           BENCH_PTS_PASSES: ${{ inputs.pts_passes }}
           BENCH_ACCOUNT_CAPACITY: ${{ vars.BENCH_ACCOUNT_CAPACITY }}
           BENCH_ARTIFACT_E2B: ${{ vars.E2B_TEMPLATE }}
-          BENCH_ARTIFACT_DAYTONA_VM: ${{ vars.DAYTONA_SNAPSHOT }}
           BENCH_ARTIFACT_DAYTONA_CONTAINER: ${{ vars.DAYTONA_CONTAINER_SNAPSHOT }}
           BENCH_ARTIFACT_VERCEL: ${{ vars.BENCH_ARTIFACT_VERCEL }}
           BENCH_ARTIFACT_FREESTYLE: ${{ vars.FREESTYLE_SNAPSHOT_ID }}

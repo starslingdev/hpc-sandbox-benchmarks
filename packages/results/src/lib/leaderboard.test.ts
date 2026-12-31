@@ -86,11 +86,11 @@ describe("provider isolation roster", () => {
 
 	it("pairs each provider's declared isolation with the probe's detected class", () => {
 		const board = buildLeaderboard(
-			run([withDetected("daytona-vm", "vm"), withDetected("modal-gvisor", "unknown")]),
+			run([withDetected("daytona-vm-zen5", "vm"), withDetected("modal-gvisor", "unknown")]),
 		);
 		expect(board.roster).toEqual([
 			{
-				providerId: "daytona-vm",
+				providerId: "daytona-vm-zen5",
 				displayName: "Daytona (VM)",
 				declaredIsolation: "microVM (Linux VM)",
 				detectedIsolation: "vm",
@@ -179,7 +179,7 @@ describe("provider isolation roster", () => {
 				withDetected("modal-gvisor", "vm"),
 				// declared microVM, detected "container" → the cgroup-quota heuristic also fires for a
 				// microVM, so "container" can't contradict the declaration; never a mismatch
-				withDetected("daytona-vm", "container"),
+				withDetected("daytona-vm-zen5", "container"),
 			]),
 		);
 		expect(board.roster.map((r) => r.mismatch)).toEqual([true, false]);
@@ -190,7 +190,7 @@ describe("provider isolation roster", () => {
 	});
 
 	it("renders an em-dash and no mismatch banner when no isolation was detected", () => {
-		const board = buildLeaderboard(run([provider("daytona-vm", [metric(HEADLINE, [10])])]));
+		const board = buildLeaderboard(run([provider("daytona-vm-zen5", [metric(HEADLINE, [10])])]));
 		const md = render(board);
 		expect(md).toContain("| Daytona (VM) | microVM (Linux VM) | — |");
 		expect(md).not.toContain("Isolation mismatch");
@@ -201,7 +201,7 @@ describe("buildLeaderboard", () => {
 	it("ranks the cpu headline HIB (highest first) and includes only providers with the metric", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric("node_web_tooling_runs_per_s", [10])]),
+				provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [10])]),
 				provider("e2b", [metric("node_web_tooling_runs_per_s", [12])]),
 				provider("modal-gvisor", []), // no metric → excluded from the row set
 			]),
@@ -211,7 +211,7 @@ describe("buildLeaderboard", () => {
 		// HIB: e2b (12) outranks daytona (10); modal absent.
 		expect(cpu?.rows.map((r) => [r.rank, r.providerId, r.value])).toEqual([
 			[1, "e2b", 12],
-			[2, "daytona-vm", 10],
+			[2, "daytona-vm-zen5", 10],
 		]);
 	});
 
@@ -253,7 +253,7 @@ describe("buildLeaderboard", () => {
 
 	it("omits dimensions with no emitted value and renders Markdown tables", () => {
 		const board = buildLeaderboard(
-			run([provider("daytona-vm", [metric("node_web_tooling_runs_per_s", [10])])]),
+			run([provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [10])])]),
 		);
 		// Only cpu is populated; disk/memory/etc. are absent.
 		expect(board.dimensions.map((d) => d.dimension)).toEqual(["cpu"]);
@@ -270,16 +270,16 @@ describe("buildLeaderboard", () => {
 		const board = buildLeaderboard(
 			run([
 				provider("modal-gvisor", [metric("node_web_tooling_runs_per_s", [10])]),
-				provider("daytona-vm", [metric("node_web_tooling_runs_per_s", [10])]),
+				provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [10])]),
 			]),
 		);
 		const cpu = board.dimensions.find((d) => d.dimension === "cpu");
-		expect(cpu?.rows.map((r) => r.providerId)).toEqual(["daytona-vm", "modal-gvisor"]);
+		expect(cpu?.rows.map((r) => r.providerId)).toEqual(["daytona-vm-zen5", "modal-gvisor"]);
 		expect(cpu?.rows.map((r) => r.rank)).toEqual([1, 1]);
 	});
 
 	it("renders a placeholder when nothing is ranked", () => {
-		const md = render(buildLeaderboard(run([provider("daytona-vm", [])])));
+		const md = render(buildLeaderboard(run([provider("daytona-vm-zen5", [])])));
 		expect(md).toContain("No ranked metrics yet");
 	});
 
@@ -309,7 +309,7 @@ describe("buildLeaderboard", () => {
 	it("ranks every emitted catalogued Metric, including non-headlines", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [
+				provider("daytona-vm-zen5", [
 					metric("node_web_tooling_runs_per_s", [10]),
 					metric("sqlite_speedtest_seconds", [20]),
 				]),
@@ -343,7 +343,7 @@ describe("buildLeaderboard", () => {
 
 		it("headlines the O_DIRECT random-write bandwidth on an O_DIRECT Run", () => {
 			const board = buildLeaderboard(
-				run([provider("daytona-vm", [metric(scenario("yes"), [900])])]),
+				run([provider("daytona-vm-zen5", [metric(scenario("yes"), [900])])]),
 			);
 			expect(diskHeadline(board)).toEqual([scenario("yes")]);
 		});
@@ -351,7 +351,7 @@ describe("buildLeaderboard", () => {
 		it("stands the buffered twin in when a Run measured only buffered fio", () => {
 			const board = buildLeaderboard(
 				run([
-					provider("daytona-vm", [
+					provider("daytona-vm-zen5", [
 						metric(scenario("no"), [700]),
 						metric("hardlink_bogo_ops_per_s", [5]),
 					]),
@@ -368,7 +368,10 @@ describe("buildLeaderboard", () => {
 		it("keeps the catalog headline when a Run emitted both modes", () => {
 			const board = buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(scenario("yes"), [900]), metric(scenario("no"), [700])]),
+					provider("daytona-vm-zen5", [
+						metric(scenario("yes"), [900]),
+						metric(scenario("no"), [700]),
+					]),
 				]),
 			);
 			expect(diskHeadline(board)).toEqual([scenario("yes")]);
@@ -397,6 +400,20 @@ describe("buildLeaderboard", () => {
 		);
 		expect(md).toContain("**4 vCPU · 8 GiB RAM · 40 GB disk**");
 		expect(md).not.toContain("Same pinned target");
+		// RAM at the target is a real reading, not a balloon's starting size.
+		expect(md).not.toContain("starting size");
+	});
+
+	it("says a below-target RAM reading is a starting size, not a ceiling", () => {
+		// Modal's bursting VM: 20 schedulable CPUs and a balloon that boots at 1.08 GB.
+		const modalVm = {
+			...provider("modal-vm-burst", [metric("node_web_tooling_runs_per_s", [10])]),
+			specMatched: false,
+			observedSpecs: { vcpus: 20, memoryGb: 1.08 },
+		};
+		const md = render(buildLeaderboard(run([modalVm])));
+		expect(md).toContain("**20 vCPU · 1.08 GiB RAM**");
+		expect(md).toContain("a starting size, not a ceiling");
 	});
 });
 
@@ -409,12 +426,12 @@ describe("buildLeaderboard statistical ranking", () => {
 	it("attaches a bootstrapped interval that is wider for the noisier provider", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, DAYTONA_COPY)]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, DAYTONA_COPY)]),
 				provider("modal-gvisor", [metric(HEADLINE, MODAL_COPY)]),
 			]),
 		);
 		const rows = board.dimensions.find((d) => d.dimension === "cpu")?.rows ?? [];
-		const daytona = rows.find((r) => r.providerId === "daytona-vm");
+		const daytona = rows.find((r) => r.providerId === "daytona-vm-zen5");
 		const modal = rows.find((r) => r.providerId === "modal-gvisor");
 
 		expect(daytona?.interval.level).toBe(0.95);
@@ -430,7 +447,7 @@ describe("buildLeaderboard statistical ranking", () => {
 			render(
 				buildLeaderboard(
 					run([
-						provider("daytona-vm", [metric(HEADLINE, DAYTONA_COPY)]),
+						provider("daytona-vm-zen5", [metric(HEADLINE, DAYTONA_COPY)]),
 						provider("modal-gvisor", [metric(HEADLINE, MODAL_COPY)]),
 					]),
 				),
@@ -441,13 +458,13 @@ describe("buildLeaderboard statistical ranking", () => {
 	it("separates providers whose distributions genuinely differ", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, DAYTONA_COPY)]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, DAYTONA_COPY)]),
 				provider("modal-gvisor", [metric(HEADLINE, MODAL_COPY)]),
 			]),
 		);
 		const rows = board.dimensions.find((d) => d.dimension === "cpu")?.rows ?? [];
 		expect(rows.map((r) => [r.rank, r.providerId])).toEqual([
-			[1, "daytona-vm"],
+			[1, "daytona-vm-zen5"],
 			[2, "modal-gvisor"],
 		]);
 		const modal = rows[1];
@@ -462,7 +479,7 @@ describe("buildLeaderboard statistical ranking", () => {
 		// p50 alone would crown e2b; the U test refuses to.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 12, 11, 13, 9])]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 12, 11, 13, 9])]),
 				provider("e2b", [metric(HEADLINE, [11, 12, 10, 14, 13])]),
 			]),
 		);
@@ -482,14 +499,14 @@ describe("buildLeaderboard statistical ranking", () => {
 		// must NOT collapse every provider into a tie just because n=1 can never reach significance.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.2])]),
+				provider("daytona-vm-zen5", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.2])]),
 				provider("modal-gvisor", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
 			]),
 		);
 		const rows = board.dimensions.find((d) => d.dimension === "economics")?.rows ?? [];
 		expect(rows.map((r) => [r.rank, r.providerId])).toEqual([
 			[1, "modal-gvisor"],
-			[2, "daytona-vm"],
+			[2, "daytona-vm-zen5"],
 		]);
 		expect(rows[1]?.verdict).toBe("untested");
 		expect(rows[1]?.pVsPrevious).toBeNull();
@@ -501,7 +518,7 @@ describe("buildLeaderboard statistical ranking", () => {
 		// than being split by the providerId sort tie-break alone.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
+				provider("daytona-vm-zen5", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
 				provider("modal-gvisor", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
 			]),
 		);
@@ -513,12 +530,12 @@ describe("buildLeaderboard statistical ranking", () => {
 		// A three-way tie at rank 1: the takeaway must list all three, not silently drop the third.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
-				provider("e2b", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
-				provider("modal-gvisor", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
+				provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [0.1])]),
+				provider("e2b", [metric("node_web_tooling_runs_per_s", [0.1])]),
+				provider("modal-gvisor", [metric("node_web_tooling_runs_per_s", [0.1])]),
 			]),
 		);
-		const rows = board.dimensions.find((d) => d.dimension === "economics")?.rows ?? [];
+		const rows = board.dimensions.find((d) => d.dimension === "cpu")?.rows ?? [];
 		expect(rows.map((r) => r.rank)).toEqual([1, 1, 1]);
 		const md = render(board);
 		// All three display names appear in the "share the top" takeaway, joined as a list.
@@ -533,7 +550,7 @@ describe("buildLeaderboard with replicate sandboxes (R>1)", () => {
 	it("uses the hierarchical bootstrap interval and pools every replicate's samples into n", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [
+				provider("daytona-vm-zen5", [
 					replicatedMetric(HEADLINE, [
 						[10, 11],
 						[40, 41],
@@ -557,7 +574,7 @@ describe("buildLeaderboard with replicate sandboxes (R>1)", () => {
 		// (The old difference-CI rule read power off within-sandbox spread and would have over-claimed it.)
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [replicatedMetric(HEADLINE, [[100], [101], [102]])]),
+				provider("daytona-vm-zen5", [replicatedMetric(HEADLINE, [[100], [101], [102]])]),
 				provider("modal-gvisor", [replicatedMetric(HEADLINE, [[1], [2], [3]])]),
 			]),
 		);
@@ -572,7 +589,9 @@ describe("buildLeaderboard with replicate sandboxes (R>1)", () => {
 		// cluster test can — and here does — declare a real separation. R, not k, is the dial that buys it.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [replicatedMetric(HEADLINE, [[100], [101], [102], [103], [104]])]),
+				provider("daytona-vm-zen5", [
+					replicatedMetric(HEADLINE, [[100], [101], [102], [103], [104]]),
+				]),
 				provider("modal-gvisor", [replicatedMetric(HEADLINE, [[1], [2], [3], [4], [5]])]),
 			]),
 		);
@@ -589,7 +608,7 @@ describe("buildLeaderboard with replicate sandboxes (R>1)", () => {
 		// one cluster, and the pair is reported underpowered, never a false separation off pooled samples.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [replicatedMetric(HEADLINE, [[100], [101], [102]])]),
+				provider("daytona-vm-zen5", [replicatedMetric(HEADLINE, [[100], [101], [102]])]),
 				provider("modal-gvisor", [metric(HEADLINE, [1, 2, 3])]),
 			]),
 		);
@@ -603,7 +622,7 @@ describe("buildLeaderboard with replicate sandboxes (R>1)", () => {
 		// cluster test does not — a genuine statistical tie, distinct from the underpowered R=3 case above.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [replicatedMetric(HEADLINE, [[10], [30], [50], [70], [90]])]),
+				provider("daytona-vm-zen5", [replicatedMetric(HEADLINE, [[10], [30], [50], [70], [90]])]),
 				provider("modal-gvisor", [replicatedMetric(HEADLINE, [[20], [40], [60], [80], [100]])]),
 			]),
 		);
@@ -621,7 +640,7 @@ describe("renderLeaderboardMarkdown statistics", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(HEADLINE, [10, 12, 11, 13, 9])]),
+					provider("daytona-vm-zen5", [metric(HEADLINE, [10, 12, 11, 13, 9])]),
 					provider("e2b", [metric(HEADLINE, [11, 12, 10, 14, 13])]),
 				]),
 			),
@@ -640,7 +659,7 @@ describe("renderLeaderboardMarkdown statistics", () => {
 		// a bimodal provider, and then never rendered — so no reader of LEADERBOARD.md could ever see it.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 12, 11, 13, 9])]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 12, 11, 13, 9])]),
 				provider("e2b", [metric(HEADLINE, [11, 12, 10, 14, 13])]),
 			]),
 		);
@@ -671,7 +690,9 @@ describe("renderLeaderboardMarkdown statistics", () => {
 	});
 
 	it("renders a point value with no interval for a single-Sample Metric", () => {
-		const md = render(buildLeaderboard(run([provider("daytona-vm", [metric(HEADLINE, [10])])])));
+		const md = render(
+			buildLeaderboard(run([provider("daytona-vm-zen5", [metric(HEADLINE, [10])])])),
+		);
 		// n=1 → em-dash for the bootstrap interval; no Note column when nothing needs calling out. One
 		// sandbox, one trial: an unreplicated Metric reports R=1 rather than hiding the distinction.
 		expect(md).toMatch(/\| 1 \| Daytona \(VM\) \| 10 \| — \| 1 \| 1 \|\n/);
@@ -681,7 +702,7 @@ describe("renderLeaderboardMarkdown statistics", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(HEADLINE, [1, 2, 3, 4, 5, 6, 7, 8])]),
+					provider("daytona-vm-zen5", [metric(HEADLINE, [1, 2, 3, 4, 5, 6, 7, 8])]),
 					provider("modal-gvisor", [metric(HEADLINE, [90, 91, 92, 93, 94, 95, 96, 97])]),
 				]),
 			),
@@ -699,7 +720,7 @@ describe("underpowered comparisons", () => {
 		// providers. Rank on value, return the `underpowered` verdict, and say so in the cell.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [19.63, 19.72, 19.96])]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [19.63, 19.72, 19.96])]),
 				provider("modal-gvisor", [metric(HEADLINE, [9.79, 9.52, 9.59])]),
 			]),
 		);
@@ -720,7 +741,7 @@ describe("underpowered comparisons", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(HEADLINE, [19.6, 19.7, 19.9, 20.1])]),
+					provider("daytona-vm-zen5", [metric(HEADLINE, [19.6, 19.7, 19.9, 20.1])]),
 					provider("modal-gvisor", [metric(HEADLINE, [9.5, 9.6, 9.8])]),
 				]),
 			),
@@ -741,7 +762,7 @@ describe("underpowered comparisons", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [replicatedMetric(HEADLINE, [[30], [31], [32]])]),
+					provider("daytona-vm-zen5", [replicatedMetric(HEADLINE, [[30], [31], [32]])]),
 					provider("e2b", [replicatedMetric(HEADLINE, [[10], [10], [10]])]),
 					provider("modal-gvisor", [replicatedMetric(HEADLINE, [[10], [10], [10]])]),
 				]),
@@ -757,7 +778,7 @@ describe("underpowered comparisons", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(HEADLINE, [10, 11, 12, 13, 14])]),
+					provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11, 12, 13, 14])]),
 					provider("modal-gvisor", [metric(HEADLINE, [1, 2, 3, 4, 5])]),
 				]),
 			),
@@ -775,12 +796,12 @@ describe("underpowered comparisons", () => {
 		const board = buildLeaderboard(
 			run([
 				provider("modal-gvisor", [metric(HEADLINE, [9, 10, 11])]),
-				provider("daytona-vm", [metric(HEADLINE, [8, 10, 12])]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [8, 10, 12])]),
 			]),
 		);
 		const rows = board.dimensions.find((d) => d.dimension === "cpu")?.rows ?? [];
 		expect(rows.map((r) => [r.providerId, r.value, r.rank])).toEqual([
-			["daytona-vm", 10, 1],
+			["daytona-vm-zen5", 10, 1],
 			["modal-gvisor", 10, 1],
 		]);
 		expect(rows[1]?.verdict).toBe("underpowered");
@@ -795,11 +816,11 @@ describe("underpowered comparisons", () => {
 	it("marks a shared rank between untested (n<2) rows with equal values as equal, not tied", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.2])]),
-				provider("modal-gvisor", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.2])]),
+				provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [0.2])]),
+				provider("modal-gvisor", [metric("node_web_tooling_runs_per_s", [0.2])]),
 			]),
 		);
-		const rows = board.dimensions.find((d) => d.dimension === "economics")?.rows ?? [];
+		const rows = board.dimensions.find((d) => d.dimension === "cpu")?.rows ?? [];
 		expect(rows.map((r) => [r.rank, r.verdict, r.tiedWithAbove])).toEqual([
 			[1, null, null],
 			[1, "untested", "identical-value"],
@@ -808,15 +829,15 @@ describe("underpowered comparisons", () => {
 	});
 
 	it("names every co-leader when three or more providers share the top rank", () => {
-		// Three providers at identical prices share rank 1; the takeaway must list all three, not just two.
+		// Three providers at identical scores share rank 1; the takeaway must list all three, not just two.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
-				provider("e2b", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
-				provider("modal-gvisor", [metric(ECONOMICS_METRIC_IDS.usdPerHour, [0.1])]),
+				provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [0.1])]),
+				provider("e2b", [metric("node_web_tooling_runs_per_s", [0.1])]),
+				provider("modal-gvisor", [metric("node_web_tooling_runs_per_s", [0.1])]),
 			]),
 		);
-		const rows = board.dimensions.find((d) => d.dimension === "economics")?.rows ?? [];
+		const rows = board.dimensions.find((d) => d.dimension === "cpu")?.rows ?? [];
 		expect(rows.map((r) => r.rank)).toEqual([1, 1, 1]);
 		const md = render(board);
 		// Match the common phrasing across branches (the takeaway says "…this headline" here and
@@ -830,7 +851,7 @@ describe("underpowered comparisons", () => {
 		// reached the opposite one. An underpowered comparison may share a rank, but never on that basis.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [19.63, 19.72, 19.96])]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [19.63, 19.72, 19.96])]),
 				provider("modal-gvisor", [metric(HEADLINE, [9.79, 9.52, 9.59])]),
 				provider("e2b", [metric(HEADLINE, [9.79, 9.52, 9.59])]),
 			]),
@@ -849,7 +870,7 @@ describe("underpowered comparisons", () => {
 		const near = [10, 10.1, 9.9, 10.2, 9.8, 10.05, 9.95, 10.15];
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, near)]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, near)]),
 				provider("modal-gvisor", [
 					metric(
 						HEADLINE,
@@ -873,7 +894,7 @@ describe("underpowered comparisons", () => {
 		// the permutation null cannot produce. Exactly: p = 0.1, and 3 v 3 stays untestable.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [2, 2, 2])]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [2, 2, 2])]),
 				provider("modal-gvisor", [metric(HEADLINE, [1, 1, 1])]),
 			]),
 		);
@@ -899,7 +920,12 @@ describe("coverage gaps", () => {
 			run([
 				// daytona covers both exercised suites, so its only absence is the one e2b records — no
 				// derived `missing` gap enters the ordering under test.
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "realworld-mastra"]),
+				provider(
+					"daytona-vm-zen5",
+					[metric(HEADLINE, [10, 11])],
+					[],
+					["cpu-node", "realworld-mastra"],
+				),
 				provider(
 					"e2b",
 					[],
@@ -942,7 +968,7 @@ describe("coverage gaps", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["realworld-mastra"]),
+					provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["realworld-mastra"]),
 					provider("e2b", [], [diskSkip(30)]),
 				]),
 			),
@@ -966,7 +992,7 @@ describe("coverage gaps", () => {
 
 	it("omits the section and the disk note entirely when nothing was skipped", () => {
 		const md = render(
-			buildLeaderboard(run([provider("daytona-vm", [metric(HEADLINE, [10, 11])])])),
+			buildLeaderboard(run([provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])])])),
 		);
 		expect(md).not.toContain("## Coverage gaps");
 		expect(md).not.toContain("❌");
@@ -1082,7 +1108,7 @@ describe("coverage gaps: the holes nobody recorded", () => {
 		// a PARTICIPANT here — a row with zero evidence of any kind is "not present in this run" instead.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk"]),
 				{ ...provider("e2b", []), observedSpecs: { vcpus: 2 } },
 			]),
 		);
@@ -1114,7 +1140,7 @@ describe("coverage gaps: the holes nobody recorded", () => {
 		// provider would bury the real ones in noise the reader has to learn to ignore.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
 				provider("e2b", [metric(HEADLINE, [12, 13])], [], ["cpu-node"]),
 			]),
 		);
@@ -1124,20 +1150,20 @@ describe("coverage gaps: the holes nobody recorded", () => {
 	it("does not derive a gap for a suite the provider actually covered", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
 				provider("e2b", [metric(HEADLINE, [12, 13])], [], ["cpu-node", "disk"]),
 			]),
 		);
 		// daytona is missing `disk` (e2b ran it), but NOT `cpu-node`, which it covered.
 		expect(board.coverageGaps.map((g) => `${g.providerId}/${g.id}/${g.outcome}`)).toEqual([
-			"daytona-vm/disk/missing",
+			"daytona-vm-zen5/disk/missing",
 		]);
 	});
 
 	it("does not derive a `missing` gap on top of a recorded one — a marker accounts for the suite", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
 				provider(
 					"e2b",
 					[],
@@ -1156,7 +1182,7 @@ describe("coverage gaps: the holes nobody recorded", () => {
 		// words is the workload running out of space mid-flight: a different fact, and not a structural one.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["realworld-mastra"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["realworld-mastra"]),
 				provider(
 					"e2b",
 					[],
@@ -1181,7 +1207,7 @@ describe("coverage gaps: the holes nobody recorded", () => {
 		const board = buildLeaderboard(
 			run([
 				provider(
-					"daytona-vm",
+					"daytona-vm-zen5",
 					[metric(HEADLINE, [10, 11])],
 					[
 						{
@@ -1207,7 +1233,7 @@ describe("coverage gaps: the holes nobody recorded", () => {
 		const md = render(
 			buildLeaderboard(
 				run([
-					provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
+					provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
 					// The spec probe keeps e2b in the derivation (a zero-evidence row would be "not present").
 					{ ...provider("e2b", []), observedSpecs: { vcpus: 2 } },
 				]),
@@ -1223,7 +1249,12 @@ describe("coverage gaps: the holes nobody recorded", () => {
 	it("orders disk skips first, then failures, then the unexplained absences", () => {
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk", "pgbench"]),
+				provider(
+					"daytona-vm-zen5",
+					[metric(HEADLINE, [10, 11])],
+					[],
+					["cpu-node", "disk", "pgbench"],
+				),
 				provider(
 					"e2b",
 					[],
@@ -1256,16 +1287,18 @@ describe("absent providers (zero-evidence registry rows) and the registered-suit
 		// buried the two real holes under 16 phantom ones in the committed LEADERBOARD.md.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk"]),
-				provider("modal-vm", []),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk"]),
+				provider("modal-vm-burst", []),
 			]),
 		);
-		expect(board.coverageGaps.filter((g) => g.providerId === "modal-vm")).toEqual([]);
-		expect(board.absentProviders).toEqual([{ providerId: "modal-vm", displayName: "Modal (VM)" }]);
-		expect(board.roster.map((r) => r.providerId)).toEqual(["daytona-vm"]);
+		expect(board.coverageGaps.filter((g) => g.providerId === "modal-vm-burst")).toEqual([]);
+		expect(board.absentProviders).toEqual([
+			{ providerId: "modal-vm-burst", displayName: "Modal (VM, burst)" },
+		]);
+		expect(board.roster.map((r) => r.providerId)).toEqual(["daytona-vm-zen5"]);
 		const md = render(board);
 		expect(md).toContain(
-			"_Not present in this run: Modal (VM) — registered providers that reported no data (not dispatched, or every cell was lost before reporting anything)._",
+			"_Not present in this run: Modal (VM, burst) — registered providers that reported no data (not dispatched, or every cell was lost before reporting anything)._",
 		);
 	});
 
@@ -1274,7 +1307,7 @@ describe("absent providers (zero-evidence registry rows) and the registered-suit
 		// run, so its other holes are real derived-missing rows, not a "not present" note.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "disk"]),
 				provider(
 					"e2b",
 					[],
@@ -1301,12 +1334,17 @@ describe("absent providers (zero-evidence registry rows) and the registered-suit
 		};
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [shortfall], ["cpu-node", "memory"]),
+				provider(
+					"daytona-vm-zen5",
+					[metric(HEADLINE, [10, 11])],
+					[shortfall],
+					["cpu-node", "memory"],
+				),
 				provider("e2b", [metric(HEADLINE, [12, 13])], [], ["cpu-node", "memory"]),
 			]),
 		);
 		expect(board.coverageGaps.map((g) => `${g.providerId}/${g.id}/${g.outcome}`)).toEqual([
-			"daytona-vm/memory/failed",
+			"daytona-vm-zen5/memory/failed",
 		]);
 	});
 
@@ -1316,7 +1354,12 @@ describe("absent providers (zero-evidence registry rows) and the registered-suit
 		// run anymore — same rule the gap-id side already enforces.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node", "retired-suite"]),
+				provider(
+					"daytona-vm-zen5",
+					[metric(HEADLINE, [10, 11])],
+					[],
+					["cpu-node", "retired-suite"],
+				),
 				provider("e2b", [metric(HEADLINE, [12, 13])], [], ["cpu-node"]),
 			]),
 		);
@@ -1329,7 +1372,7 @@ describe("absent providers (zero-evidence registry rows) and the registered-suit
 		// other provider of missing a nonexistent one.
 		const board = buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
+				provider("daytona-vm-zen5", [metric(HEADLINE, [10, 11])], [], ["cpu-node"]),
 				provider(
 					"e2b",
 					[metric(HEADLINE, [12, 13])],
@@ -1346,7 +1389,7 @@ describe("absent providers (zero-evidence registry rows) and the registered-suit
 });
 
 describe("header provenance links", () => {
-	const cpu = () => provider("daytona-vm", [metric("node_web_tooling_runs_per_s", [10])]);
+	const cpu = () => provider("daytona-vm-zen5", [metric("node_web_tooling_runs_per_s", [10])]);
 
 	it("links the run id to its workflow run, the sha to its commit, and the dataset file it rendered", () => {
 		const md = render(
@@ -1415,7 +1458,7 @@ describe("document order: realworld leads, synthetics collapse", () => {
 
 	const mixed = () =>
 		run([
-			provider("daytona-vm", [
+			provider("daytona-vm-zen5", [
 				metric("node_web_tooling_runs_per_s", [10]),
 				metric("stream_type_triad", [100]),
 				metric("realworld_mastra_task_cold_install", [30]),
@@ -1435,7 +1478,7 @@ describe("document order: realworld leads, synthetics collapse", () => {
 		expect(dimensionHeadings(render(board))).toEqual(["realworld", "cpu", "memory", "economics"]);
 	});
 
-	it("wraps only the synthetic sections in <details>, leaving realworld and economics expanded", () => {
+	it("wraps only the synthetic sections in <details>, leaving realworld expanded", () => {
 		const md = dimensionBody(render(buildLeaderboard(mixed())));
 		const sectionOf = (dimension: string): string =>
 			(md.split(`\n## ${dimension}\n`)[1] ?? "").split("\n## ")[0] as string;
@@ -1444,11 +1487,9 @@ describe("document order: realworld leads, synthetics collapse", () => {
 			expect(sectionOf(dimension), dimension).toContain("<details>");
 			expect(sectionOf(dimension), dimension).toContain("</details>");
 		}
-		for (const dimension of ["realworld", "economics"]) {
-			// Neither is a microbenchmark: realworld is the point of the board, economics is a published
-			// price. Hiding either behind a triangle would be an editorial claim the data doesn't make.
-			expect(sectionOf(dimension), dimension).not.toContain("<details>");
-		}
+		// Realworld is the point of the board; hiding it behind a triangle would be an editorial claim.
+		// (Economics shows cost charts in the open and folds only their receipts.)
+		expect(sectionOf("realworld")).not.toContain("<details>");
 	});
 
 	it("names the metric count and headline in the summary, so a shut section still says what it holds", () => {
@@ -1473,7 +1514,7 @@ describe("document order: realworld leads, synthetics collapse", () => {
 
 		const realworldOnly = render(
 			buildLeaderboard(
-				run([provider("daytona-vm", [metric("realworld_mastra_task_cold_install", [30])])]),
+				run([provider("daytona-vm-zen5", [metric("realworld_mastra_task_cold_install", [30])])]),
 			),
 		);
 		expect(realworldOnly).not.toContain("**Document order:**");
@@ -1485,8 +1526,8 @@ describe("the figure dimension: charts above, receipts below", () => {
 	const board = () =>
 		buildLeaderboard(
 			run([
-				provider("daytona-vm", [metric(TASK, [30, 31])]),
-				provider("modal-vm", [metric(TASK, [50, 52])]),
+				provider("daytona-vm-zen5", [metric(TASK, [30, 31])]),
+				provider("modal-vm-burst", [metric(TASK, [50, 52])]),
 			]),
 		);
 	/** The figure dimension's own section — cut at the next `## ` heading or at the trailing
@@ -1568,12 +1609,16 @@ describe("the metric charts: headline above the collapse, the rest beside their 
 	const board = () =>
 		buildLeaderboard(
 			run([
-				provider("daytona-vm", [
+				provider("daytona-vm-zen5", [
 					metric(CPU, [10, 11]),
 					metric(TRIAD, [100, 110]),
 					metric(ADD, [90, 95]),
 				]),
-				provider("modal-vm", [metric(CPU, [5, 6]), metric(TRIAD, [80, 85]), metric(ADD, [70, 75])]),
+				provider("modal-vm-burst", [
+					metric(CPU, [5, 6]),
+					metric(TRIAD, [80, 85]),
+					metric(ADD, [70, 75]),
+				]),
 			]),
 		);
 	const chart = (over: Partial<LeaderboardMetricFigure>): LeaderboardMetricFigure => ({
@@ -1631,11 +1676,11 @@ describe("the metric charts: headline above the collapse, the rest beside their 
 			const networkBoard = buildLeaderboard(
 				run([
 					provider(
-						"daytona-vm",
+						"daytona-vm-zen5",
 						measured.map((id) => metric(id, [100, 110])),
 					),
 					provider(
-						"modal-vm",
+						"modal-vm-burst",
 						measured.map((id) => metric(id, [80, 90])),
 					),
 				]),
@@ -1671,5 +1716,65 @@ describe("the metric charts: headline above the collapse, the rest beside their 
 		);
 		expect(renderLeaderboardMarkdown(board(), [], [])).not.toContain("charted too");
 		expect(renderLeaderboardMarkdown(board(), [], [])).not.toContain("<img");
+	});
+});
+
+describe("measured cost section", () => {
+	const record = (
+		replicateIndex: number,
+		amount?: number,
+	): NonNullable<ProviderRun["costEvidence"]>[number] => {
+		const base = {
+			cell: {
+				runId: "run-1",
+				providerId: "modal-gvisor" as const,
+				suite: "realworld-mastra" as const,
+				replicateIndex,
+			},
+			subject: { kind: "sandbox" as const, sandboxId: `sb-${replicateIndex}` },
+			capturedAt: "2026-11-14T00:00:00.000Z",
+			sdk: { packageName: "modal", version: "0.11.1" },
+		};
+		return amount === undefined
+			? { ...base, kind: "missing", reason: "provider_api_error", detail: "Throttled." }
+			: {
+					...base,
+					kind: "observed",
+					apiOperation: "SandboxGetTimeRangeStats",
+					usage: [{ resource: "cpu", quantity: 1, unit: "CPU-seconds" }],
+					amount,
+					currency: "USD",
+					source: "provider_reported",
+					responseJson: "{}",
+				};
+	};
+	const md = (costEvidence: NonNullable<ProviderRun["costEvidence"]>) =>
+		render(
+			buildLeaderboard(
+				run([
+					{
+						...provider("modal-gvisor", [metric("node_web_tooling_runs_per_s", [10])]),
+						costEvidence,
+					},
+				]),
+			),
+		);
+
+	it("is absent when no provider recorded cost evidence", () => {
+		expect(md([])).not.toContain("## Measured cost");
+	});
+
+	it("prints the exact total only when every sandbox was measured", () => {
+		const complete = md([record(0, 0.1), record(1, 0.3)]);
+		expect(complete).toContain("| Modal (gVisor) | 2 of 2 | 0.4 USD | — |");
+		expect(complete).toContain("| realworld-mastra | 0.2 USD | 0.1 – 0.3 |");
+		const partial = md([record(0, 0.1), record(1)]);
+		expect(partial).toContain("| Modal (gVisor) | 1 of 2 | — | 1 × `provider_api_error` |");
+	});
+
+	it("leaves the per-suite table out when nothing was measured", () => {
+		const none = md([record(0), record(1)]);
+		expect(none).toContain("| 0 of 2 | — |");
+		expect(none).not.toContain("Provider bills per suite");
 	});
 });

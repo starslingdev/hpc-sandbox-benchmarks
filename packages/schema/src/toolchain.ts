@@ -21,7 +21,7 @@ export const VERCEL_VCR_REPOSITORY = `${TOOLCHAIN_IMAGE_NAME}-vercel`;
 // identical; only its layer boundaries moved. Re-bake all providers before the runs that consume v7.
 // v8: no toolchain pin changed from v7 — mise 2026.7.11, node 22.23.1, pnpm 10.34.5, jc 1.25.7, PTS
 // 10.8.4 and the same 10 pre-installed profiles. The delta is entirely about the UNPRIVILEGED runtime
-// user E2B-compatible providers inject (Runloop runs its whole lane that way), and it is two things:
+// user a provider may inject, and it is two things:
 //   - The image ENV no longer exports PTS_USER_PATH_OVERRIDE, only PTS_TEST_INSTALL_ROOT_PATH. Sharing
 //     root's mutable state put an injected user on a 0600 core.pt2so and — because PTS expands its
 //     non-daemon ResultsDirectory through HOME regardless of the override — on a results tree
@@ -35,10 +35,19 @@ export const VERCEL_VCR_REPOSITORY = `${TOOLCHAIN_IMAGE_NAME}-vercel`;
 //     silent no-op meant the network suite benchmarked the unrepaired iperf profile.
 // v7 published WITHOUT PTS_TEST_INSTALL_ROOT_PATH (the ENV postdates that bake), which is why an
 // unprivileged run on it reports 0 of 10 installed profiles; the runtime entry points now set it
-// themselves, so v7 images keep working, but Runloop's vendored-profile path needs THIS image.
+// themselves, so v7 images keep working, but the vendored-profile path needs THIS image.
 // Numbers stay comparable across v7↔v8: no pin, profile, or build flag changed — only an env var and
 // a directory mode. Re-bake all providers before the runs that consume v8.
-export const TOOLCHAIN_VERSION = "v8";
+// v9 packages the image's initialized pgbench cluster for providers that run as an
+// unprivileged user. The tool pins, workload and scoring are the same as v8.
+// v10 is the first multi-arch release: the base is an image index carrying linux/amd64 AND
+// linux/arm64, each built natively, so the Daytona arm variants can import it (their region rejects an
+// amd64-only image, which left v9's arm bake stuck pulling). The amd64 image is built from the same
+// pins, profiles and scripts as v9, so x86 numbers stay comparable across v9↔v10. Re-bake all
+// providers before the runs that consume v10.
+// Newest first. Each entry has a release-owned guest manifest in published benchmark evidence.
+export const FINGERPRINTED_TOOLCHAIN_RELEASES = ["v10", "v9", "v8"] as const;
+export const TOOLCHAIN_VERSION = FINGERPRINTED_TOOLCHAIN_RELEASES[0];
 
 /** Public registry repository the shared toolchain image is published to. */
 export const TOOLCHAIN_IMAGE_REPOSITORY = `ghcr.io/starslingdev/${TOOLCHAIN_IMAGE_NAME}`;
@@ -54,8 +63,11 @@ export const TOOLCHAIN_CANDIDATE_SUFFIX = "-candidate";
  * runtime config gatekeeper and the driver composition root derive the same ref instead of each
  * rebuilding the repository string.
  */
-export function toolchainImageRef(phase: "candidate" | "version"): string {
-	const version = `${TOOLCHAIN_IMAGE_REPOSITORY}:${TOOLCHAIN_VERSION}`;
+export function toolchainImageRef(
+	phase: "candidate" | "version",
+	release: string = TOOLCHAIN_VERSION,
+): string {
+	const version = `${TOOLCHAIN_IMAGE_REPOSITORY}:${release}`;
 	return phase === "candidate" ? `${version}${TOOLCHAIN_CANDIDATE_SUFFIX}` : version;
 }
 
@@ -78,7 +90,11 @@ export const VERCEL_PROJECT_NAME_DEFAULT = "hpc-sandbox-benchmarks";
  * Build canonical VCR refs from human-readable Vercel namespace names. API IDs (`team_*`, `prj_*`)
  * are deliberately rejected so they can never accidentally become Docker path segments.
  */
-export function vercelVcrImageRefs(teamSlug: string, projectName: string) {
+export function vercelVcrImageRefs(
+	teamSlug: string,
+	projectName: string,
+	release: string = TOOLCHAIN_VERSION,
+) {
 	for (const [label, value, idPrefix] of [
 		["team slug", teamSlug, "team_"],
 		["project name", projectName, "prj_"],
@@ -90,7 +106,7 @@ export function vercelVcrImageRefs(teamSlug: string, projectName: string) {
 		}
 	}
 	const repository = `vcr.vercel.com/${teamSlug}/${projectName}/${VERCEL_VCR_REPOSITORY}`;
-	const version = `${repository}:${TOOLCHAIN_VERSION}`;
+	const version = `${repository}:${release}`;
 	return Object.freeze({
 		repository,
 		version,
@@ -213,13 +229,13 @@ export const PTS_BAKED_ROOT = "/var/lib/phoronix-test-suite";
  * How every runtime entry point selects PTS's state directory, as ONE shell snippet.
  *
  * The bake installs profiles as root under {@link PTS_BAKED_ROOT}, but E2B-compatible providers
- * (Runloop especially) inject an unprivileged runtime user. Those two identities need DIFFERENT
+ * may inject an unprivileged runtime user. Those two identities need DIFFERENT
  * mutable state and the SAME installed profiles, which is exactly the split below:
  *
  *   - `PTS_TEST_INSTALL_ROOT_PATH` keeps the baked installed tests shared. It is the only path PTS
  *     10.8.4 exposes its own env override for, and without it an unprivileged run falls back to the
  *     config's `~/.phoronix-test-suite/installed-tests/` and reports ZERO installed tests — the
- *     Runloop failure this exists to prevent. The published v7 image predates this ENV, so setting it
+ *     failure this exists to prevent. The published v7 image predates this ENV, so setting it
  *     at runtime is what makes an already-published image work.
  *   - `PTS_USER_PATH_OVERRIDE` is UNSET for a non-root user rather than pointed anywhere. PTS's own
  *     per-user default is already `$HOME/.phoronix-test-suite`, and it creates that directory itself —
@@ -228,6 +244,8 @@ export const PTS_BAKED_ROOT = "/var/lib/phoronix-test-suite";
  *     (the bake's chmod runs before the profile layers rewrite it), and PTS expands its non-daemon
  *     `ResultsDirectory` through HOME regardless of the override — so the shared setting yields
  *     permission errors AND a results tree lib/bench.sh's composite finder never searches.
+ *   - An override inside HOME means the provider relocated BOTH paths there and is left alone: Tangle's
+ *     uid has no passwd entry (PTS resolves its default via getpwuid) and its image is read-only.
  *
  * Root keeps the explicit override. It is redundant when PTS reaches its daemonized branch (writable
  * /var/lib + /etc, which forces PTS_USER_PATH to the baked root anyway), and load-bearing when it
@@ -241,6 +259,24 @@ export const PTS_BAKED_ROOT = "/var/lib/phoronix-test-suite";
  */
 export const PTS_STATE_SELECT_SH =
 	`if [ -d ${PTS_BAKED_ROOT} ]; then ` +
+	`case "\${PTS_USER_PATH_OVERRIDE:-}" in "\${HOME:-/nonexistent}"/*) ;; *) ` +
 	`export PTS_TEST_INSTALL_ROOT_PATH=${PTS_BAKED_ROOT}/installed-tests/; ` +
 	`if [ "$(id -u)" -eq 0 ]; then export PTS_USER_PATH_OVERRIDE=${PTS_BAKED_ROOT}/; ` +
-	`else unset PTS_USER_PATH_OVERRIDE; fi; fi`;
+	`else unset PTS_USER_PATH_OVERRIDE; fi ;; esac; fi`;
+
+/**
+ * The Daytona v2 region each daytona-vm variant boots and imports its toolchain image in. Zen 5, the
+ * only amd64 CPU type the org's catalog offers, is in us-east-ash-1; arm64 exists only in
+ * us-east-iad-1. A v2 image lives in one narrow region (Daytona refuses a broad one such as `us`), so
+ * the bake and the boot must agree — one table, read by both.
+ */
+export const DAYTONA_VM_REGIONS = {
+	"daytona-vm-zen5": "us-east-ash-1",
+	"daytona-vm-zen5-burst": "us-east-ash-1",
+	"daytona-vm-arm": "us-east-iad-1",
+	"daytona-vm-arm-burst": "us-east-iad-1",
+} as const;
+
+export type DaytonaVmVariantId = keyof typeof DAYTONA_VM_REGIONS;
+
+export const DAYTONA_VM_IDS = Object.keys(DAYTONA_VM_REGIONS) as DaytonaVmVariantId[];

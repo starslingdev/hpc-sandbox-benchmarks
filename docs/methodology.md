@@ -9,9 +9,9 @@ Compare sandbox **providers**, not bare-metal hardware. Every provider is asked 
 workloads on the same pinned spec, and the results are normalized into one schema-validated dataset.
 
 Where a vendor exposes more than one **isolation technology**, each is a first-class provider variant
-so the comparison attributes results to the isolation the sandbox actually used: `daytona-vm` (a
-`SandboxClass.LINUX_VM` microVM) vs `daytona-container` (a Sysbox/OCI container), and `modal-gvisor`
-(Modal's default gVisor runtime) vs `modal-vm` (Modal's gVisor-free VM runtime). Each provider's
+so the comparison attributes results to the isolation the sandbox actually used: the `daytona-vm-*`
+variants (a `SandboxClass.LINUX_VM` microVM, below) vs `daytona-container` (a Sysbox/OCI container), and
+`modal-gvisor` (Modal's default gVisor runtime) vs `modal-vm-fixed` and `modal-vm-burst` (Modal's gVisor-free VM runtime, with the CPU pinned or allowed to burst). Each provider's
 declared isolation is the authoritative label and is shown in the leaderboard's **Providers in this
 run** roster. Every suite's setup probe records the detected runtime, boundary class, confidence,
 machine VMM, and container runtime. The system suite repeats the same probe with network evidence
@@ -31,10 +31,62 @@ hypervisor identifiers, and several runtimes expose the same guest devices. The 
 evidence or the absence of a CPUID flag. Weak single hints remain in the ranked evidence but do not
 become a named machine verdict. Detection remains a cross-check on the declaration; a
 contradiction requires review of the underlying signals rather than an automatic relabeling.
-The committed Run 35819944942 predates this stricter rule. Its Runloop and Vercel system records
+The committed Run 35819944942 predates this stricter rule. Its Vercel system records
 label `oci-container` from a weak marker plus just one hardening signal; those historical labels
-should be treated as unconfirmed until those providers are remeasured. The new rule requires two
+should be treated as unconfirmed until that provider is remeasured. The new rule requires two
 independent live containment signals before reporting a generic OCI container.
+
+### Daytona v2 variants
+
+Daytona's v2 control plane makes every Linux sandbox a microVM, and the org's catalog exposes only Zen 5
+(amd64, `us-east-ash-1`) and arm64 (`us-east-iad-1`; a CPU-type pin there never starts, so none is set).
+Four first-class variants cross those two architectures with two resource shapes, mirroring how Modal
+separates a fixed request from a bursting one:
+
+| Variant | Arch / region | CPU type | Guaranteed | Ceiling |
+|---|---|---|---|---|
+| `daytona-vm-zen5` (Daytona (VM)) | amd64, `us-east-ash-1` | `zen5` | 2 cores (4 vCPU), 8 GiB, 40 GiB | same: cannot burst |
+| `daytona-vm-zen5-burst` (Daytona (VM, burst)) | amd64, `us-east-ash-1` | `zen5` | 1 core (2 vCPU), 8 GiB, 40 GiB | CPU up to 4 cores (8 vCPU), memory up to 16 GiB (the shared burst ceiling) |
+| `daytona-vm-arm` (Daytona (VM, arm)) | arm64, `us-east-iad-1` | none | 2 cores (4 vCPU), 8 GiB, 40 GiB | same: cannot burst |
+| `daytona-vm-arm-burst` (Daytona (VM, arm, burst)) | arm64, `us-east-iad-1` | none | 1 core (2 vCPU), 8 GiB, 40 GiB | CPU up to 4 cores (8 vCPU), memory up to 16 GiB (the shared burst ceiling) |
+
+A fixed variant must hold `TARGET_SPEC` exactly, so `specMatched` is true by construction. A burst
+variant reserves memory at the spec (Daytona hotplugs memory too slowly to burst it, as Modal's VM
+runtime also reserves it) but guarantees only the smallest CPU Daytona grants beside 8 GiB, so its guest
+sees the burst ceiling rather than 4 vCPU. Like Modal, it is therefore compared on its own terms, not
+as a spec match. The pre-split `daytona-vm` id is retired: committed runs that carry it keep parsing and resolve to `daytona-vm-zen5-burst`, so they render as "Daytona (VM, burst)" (the unqualified "Daytona (VM)" now names the fixed Zen 5 variant) and take its economics. The arm variants
+boot the arm64 half of the toolchain image, which is a two-platform (amd64 + arm64) image index from
+v10 on; each half is built natively from the same pins and profiles. They stay best-effort until they
+have a clean published run.
+
+### Shared burst bounds
+
+Every burst variant (`daytona-vm-zen5-burst`, `daytona-vm-arm-burst`, `modal-vm-burst`) is created with the same floor and ceiling, `BURST_BOUNDS` in `packages/schema/src/target-spec.ts`: 2 vCPU to 8 vCPU and 8 GiB to 16 GiB. Daytona's smallest CPU guarantee is 1 core (2 vCPU) and it takes the ceiling as `cpuMax` (cores) and `memoryMax`; Modal takes `cpu`/`cpuLimit` (vCPU on the VM runtime, 1 vCPU = 1 core, so Modal's 2 to 8 is Daytona's 1 to 4 cores) and `memoryMiB`/`memoryLimitMiB`. Probed 2026-11-23: both guests report 8 processors, and under memory pressure MemTotal grows from the floor to about 16 GiB on both (neither VM exposes a cgroup `cpu.max`/`memory.max`, so the guest's processor count and MemTotal are the observable limits).
+
+### Modal VM variants
+
+Modal's `runtime: "vm"` sandbox is a cloud-hypervisor microVM. Two first-class variants differ only in the CPU request:
+
+| Variant | CPU | Memory |
+|---|---|---|
+| `modal-vm-fixed` (Modal (VM)) | `cpu` = `cpuLimit` = 4 (the guest sees 4 vCPU): cannot burst | 8 GiB reserved and limited |
+| `modal-vm-burst` (Modal (VM, burst)) | `cpu` 2, `cpuLimit` 8 (the shared burst bounds) | request 8 GiB, limit 16 GiB |
+
+#### CPU units and billing on the VM runtime
+
+Modal's docs describe `cpu` as physical cores (1 core = 2 vCPU), but on the VM (v2) runtime **Modal confirmed on 2026-11-23 that 1 vCPU = 1 core**: `cpu=N` is N vCPU and N billed cores, priced at the core rate ($0.00003942 per core-second, $0.141912 per core-hour). Our probe evidence agrees:
+
+- A `runtime: "vm"` sandbox with `cpu` = `cpuLimit` = N shows N guest processors (`env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc`, `grep -c ^processor /proc/cpuinfo`, `lscpu` `CPU(s)`) for N = 2, 4 and 8, with `Thread(s) per core: 1`, `Hypervisor vendor: KVM` and no cgroup `cpu.max`.
+- `SandboxGetTimeRangeStats` billed 2.00, 4.00 and 8.01 core units for those sandboxes over about 145 s idle (billed CPU USD ÷ (lifetime × $0.00003942)), the same with and without `experimentalOptions.performance_sensitive`.
+- The performance-sensitive pool (what both `modal-vm-*` variants request) landed on AMD EPYC 9655P in every probe; the non-performance pool varied (EPYC 9654, Xeon 6975P-C, Xeon Platinum 8375C), so it is not a stable benchmarking pool.
+
+So the catalog prices a target vCPU at one `cpu` unit on every Modal variant, from one shared rate card (`modalPricing`: 4 vCPU + 8 GiB = $0.5676 + $0.1921 = $0.7597/hour reserved; it was $0.4759 for `modal-gvisor` under the earlier 0.5 rule). Catalog rates are still metadata only (Modal is usage-dependent, so no economics row is derived from them).
+
+**gVisor rests on billing evidence, not a Modal confirmation.** Modal's confirmation covers the VM runtime only. Probed 2026-11-23 on `runtime: "gvisor"` (1 GiB, about 165 s lifetime, perf and non-perf alike): `cpu` = `cpuLimit` = 2, 4 and 8 billed 2.00, 4.00 and 8.00 core units and the guest showed 2, 4 and 8 processors (`Thread(s) per core: 1`, `detect-virt=container-other`, no cgroup `cpu.max`). The guest shows a minimum of 2 processors, so `cpu` 0.125 and 1 both showed 2 but billed 0.125 and 1.00 units. The shipped shape (`cpu` 0.125, no limit) is billed by usage (about 0.136 units idle) while the guest saw up to 17 processors, so its real cost is the billed amount, not a reserved rate.
+
+**Burst cost.** Modal bills `max(request, usage)` per second: a `modal-vm-burst` sandbox (`cpu` 2, `cpuLimit` 8, request 8 GiB, limit 16 GiB) pays at least 2 cores + 8 GiB ($0.2838 + $0.1921 = $0.4759/hour) and at most 8 cores + 16 GiB ($1.1353 + $0.3842 = $1.5195/hour), depending on the CPU and memory it actually uses. The benchmark's reported cost is the billed amount from `SandboxGetTimeRangeStats`, not an estimate from these rates.
+
+A fixed variant holds `TARGET_SPEC`; a burst variant is compared on its own terms. The pre-split `modal-vm` id is retired: committed runs that carry it keep parsing and resolve to `modal-vm-burst`, so they render as "Modal (VM, burst)" (the unqualified "Modal (VM)" now names the fixed variant). Both share the toolchain image with `modal-gvisor`, so neither needs its own bake.
 
 ## Target spec
 
@@ -49,6 +101,14 @@ observed allocation, so its ranks are never read as like-for-like with the compu
 Vercel exposes only a vCPU resource knob and derives memory at 2048 MB per vCPU, so requesting four
 vCPU reaches the 8 GiB target as a coupled point. Its SDK does not expose a disk-size knob; available
 disk is measured in the guest and disk-gated suites skip honestly when the observed mount is too small.
+
+Daytona container-class sandboxes in this org reject disk above 10 GB (`Disk request 40GB exceeds
+maximum allowed per sandbox (10GB)`, toolchain bake 43780173359). `daytona-container` is therefore
+baked and prepared at 10 GiB disk — not the 40 GiB `TARGET_SPEC` that the `daytona-vm-*` variants and the other
+providers use. CPU and memory stay at 4 vCPU / 8 GiB (`specMatched` still judges only that pair).
+Observed disk is recorded on the Run; suites whose `minDiskGb` exceeds what the guest has free
+(notably `realworld-mastra` at 30 GiB and `realworld-openclaw` at 25 GiB) skip with an Insufficient
+disk coverage gap rather than running as if the 40 GiB target had been honored.
 
 ## Dimensions and metrics
 
@@ -85,6 +145,9 @@ order and the emphasis are editorial, and they follow this document's argument:
 - **Everything else stays expanded.** `lifecycle` and `control-plane` are harness-measured timings of
   the provider's own API — a spawn a user waits on, not a synthetic load — and `economics` is the
   provider's published price. None is a microbenchmark, so none is hidden.
+- **`economics` shows cost, not price.** A cost-vs-time scatter of each environment's three-pipeline
+  total leads, then one [cost per pipeline run](#cost-per-pipeline-run) chart per realworld pipeline.
+  The tables and provider bills sit in one fold beneath. No hourly price is shown.
 
 The header links each identifier to its primary source: the run id to the `bench-matrix` workflow run
 that produced the measurements, the commit to the tree they were measured against, and the dataset link
@@ -202,9 +265,10 @@ exact hourly denominator; a null hourly total emits none of the three metrics an
 This distinction keeps published-but-dynamic providers visible and auditable without ranking an
 assumption:
 
-- **Modal is usage-dependent.** Modal bills `max(request, usage)`. Request-equals-limit does not prove
-  the quantities Modal ultimately billed, so catalog rates remain metadata but produce no exact
-  economics rows without sandbox-scoped provider-observed usage.
+- **Modal is usage-dependent.** Modal bills `max(request, usage)`, and its sandboxes run with CPU
+  bursting above the request, so the catalog rate × reservation understates what a sandbox cost.
+  Catalog rates remain metadata and produce no economics rows; the billed cost of each sandbox is
+  retained instead as provider-reported `costEvidence` (below).
 - **Blaxel and Vercel are unranked** because CPU is active-use billed. Their cited 100%-active values
   (`$0.3312/hr` and `$0.6816/hr`) are useful references, not observed totals for I/O-heavy Runs.
 - **run.cloud is unranked** because `$0.0593784/hr` is only its reserved CPU floor plus provisioned
@@ -218,9 +282,58 @@ sandbox-attributed public API result after confirmed teardown; schema validation
 authenticate that external response. `missing` records why a usable result is unavailable and never
 means zero. `providerCostTotal(records, expectedCells)` produces an exact total only relative to the
 authoritative expected cells supplied by its caller: the record cells must equal that set exactly and
-all records must be observed, cell-unique, sandbox-unique, and use one currency. Modal currently records `unsupported_public_api`: its generated
-resource-usage RPC is private and is not called. run.cloud records `not_sandbox_scoped`: its public
-usage API is organization-wide cumulative usage and is not called or delta-attributed to one sandbox.
+all records must be observed, cell-unique, sandbox-unique, and use one currency.
+
+Modal records `observed`, `provider_reported` USD from `SandboxGetTimeRangeStats` (the RPC behind
+`app.sandboxes.stats()`), filtered on the sandbox's `sandbox-benchmarks-marker` tag, so the figure is
+exactly that sandbox's billed CPU and memory, burst included. The figure moves for several seconds
+after terminate; the hook waits for it to settle and otherwise records `missing`, never a partial
+figure. run.cloud records `not_sandbox_scoped`:
+its public usage API is organization-wide cumulative usage and is not called or delta-attributed to
+one sandbox.
+
+Daytona's daytona-container cell (v0) records `provider_reported` USD from the analytics API
+(allocation × wall clock, no burst). The daytona-vm-* variants (v2) record
+`calculated_from_provider_usage`: each usage-history minute is priced at max(measured, guarantee) at
+the dated list rates, Zen 5 cores at $0.235/core-hr and arm64 cores at the lowest tier,
+$0.101/core-hr (the CPU generation an unpinned arm64 sandbox receives is unconfirmed, so that rate is
+unverified). A bill not settled within the hook budget is recorded `missing`, never zero.
+
+### Measured cost on the board
+
+The leaderboard renders `costEvidence` in the `economics` section as **Provider bills**, derived from
+the Run alone (`packages/results/src/lib/measured-cost.ts`); nothing about it is stored as a Metric.
+
+- **What the figure is.** One observed record is one sandbox's whole bill as the provider reported it
+  after teardown. For Modal that is CPU and memory, burst above the request included: a sandbox kept
+  busy on more cores than it requested is billed for them, which is exactly what the catalog
+  reservation price cannot show. The `Source` column says whether the provider reported the amount or
+  it was calculated from provider-reported usage.
+- **How it is scoped.** Every Modal benchmark sandbox carries a `sandbox-benchmarks-marker=<marker>`
+  tag, and the stats query filters on that tag, so the figure covers that sandbox and nothing else on
+  the shared account.
+- **How it is summarised.** Per provider and suite: the median across measured sandboxes (one
+  sandbox, one figure, like every other board value), the lowest and highest bill, and how many of
+  the suite's sandboxes were measured. A realworld sandbox runs its pipeline once, but its bill is
+  not the cost of one pipeline run: it covers the sandbox's whole billed lifetime — boot, toolchain
+  setup, the runner's untimed warm-up of every lint/typecheck/test task, result collection — about
+  2–4× the timed steps on run 43863642458. A total — per suite, and across the
+  provider's whole Run — is `providerCostTotal` over the expected cells, so it is printed only when
+  every one of them has an observed record.
+- **Which sandboxes are expected.** Every cell with a cost record, plus every cell the Run attributes
+  measurements to through `artifactEvidence`. A sandbox that ran and left no cost record is counted
+  as `no_cost_record`, so it cannot disappear from the denominator.
+- **When it is absent.** A `missing` record (unsupported API, not sandbox-scoped, a provider API error
+  such as a throttled stats query, an invalid response, or unconfirmed teardown) or no record at all
+  makes that sandbox **unmeasured**: it is listed by reason and never enters a median or a total as
+  zero. Providers without a cost hook record nothing and do not appear in the section; their only
+  cost figures are the catalog economics above it.
+- **How it is drawn.** As the Billed bars of the cost-per-pipeline-run charts, each bill scaled to
+  its pipeline's timed share (below). The synthetic suites stay table-only: their per-sandbox bill
+  depends on how long the harness kept sampling.
+- **Why it is not ranked.** Only providers with a sandbox-scoped billing API can appear, and a usage
+  bill and a reservation price answer different questions. Putting Modal's bill in the `economics`
+  table would rank it against catalog prices that assume an idle-or-full reservation.
 
 Run v6 separately retains `artifactEvidence` for every benchmark sandbox cell. The host writes the
 requested provider artifact before probing the sandbox. Canonical release refs are upgraded to
@@ -236,6 +349,26 @@ allowance**, not free memory, and monthly pools cannot establish the intrinsic c
 hour. Disk rates and allowances are retained where published but excluded from economics because disk
 is not a benchmark comparison axis and rates are not uniformly available. Economics enriches a
 provider only after it produced at least one measured metric, so it never promotes a pending row.
+
+### Cost per pipeline run
+
+`packages/results/src/lib/pipeline-cost.ts` prices one run of each realworld pipeline per provider:
+the median across sandboxes that completed it, lowest and highest beside it, never ranked. Both
+kinds of row price the same window, the pipeline's timed steps:
+
+- **Billed** where every completed sandbox has a USD bill that records its billed seconds
+  (`BILLED_WALL_SECONDS`): each bill × the sandbox's timed seconds ÷ its billed seconds. That keeps
+  the provider's real billed rate — burst above the reservation included — while dropping the
+  boot, setup and untimed warm-ups the bill also covers. It assumes the rate was even across the
+  sandbox's life; a burst-billed sandbox idle during setup paid less there, so its pipeline share
+  is if anything understated. One bill that cannot be split sends the whole row to the estimate.
+- **Estimated** otherwise: every published per-sandbox on-demand component at the requested size,
+  disk included (`fullHourlyPrice`, narrowed by `fullPriceComponentIds`), × the timed steps. An
+  estimate is _at most_ the billed share when a component bills only while in use, _at least_ when
+  one bills usage above the reservation. Plan fees are excluded.
+
+Terms are defined in
+[`packages/schema/CONTEXT.md`](../packages/schema/CONTEXT.md).
 
 ## Host vs. effective specs (the host-fingerprint caveat)
 

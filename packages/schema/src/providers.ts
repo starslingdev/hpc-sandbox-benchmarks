@@ -180,7 +180,7 @@ export interface ProviderMeta {
 	 * (e2b-root.ts), so only a provider with no such lever is `"unprivileged"`.
 	 *
 	 * This exists so the job summary flags DRIFT rather than a supported configuration: a hardcoded
-	 * "expected root" marks every Runloop replicate anomalous on a perfectly healthy run, which trains
+	 * "expected root" marks every unprivileged replicate anomalous on a healthy run, which trains
 	 * readers to ignore the warning that was added to catch a real identity change.
 	 */
 	runtimeIdentity?: ProviderRuntimeIdentity;
@@ -246,7 +246,7 @@ export const PROVIDERS: readonly ProviderMeta[] = deepFreeze(
 
 /**
  * The vendor account a provider's sandboxes are charged to and queued behind. Isolation variants
- * that share credentials share one domain (daytona-vm and daytona-container → `daytona`); every
+ * that share credentials share one domain (the four daytona-vm-* variants and daytona-container → `daytona`); every
  * other provider is its own. This one lookup names the Actions concurrency group (generated wiring),
  * the account journal branch and the experiment plan's batches, so they cannot disagree.
  */
@@ -272,7 +272,16 @@ export const LEGACY_PROVIDER_ALIASES: Readonly<Record<string, ProviderId>> = Obj
 	// branch shows "VM" only because this stack sits on top of that later change — that is the current
 	// adapter config, not the runtime the historical runs were collected under.)
 	modal: "modal-gvisor",
-	daytona: "daytona-vm",
+	// `modal-vm` → the burst variant: every committed `modal-vm` run asked Modal for the 0.125-core
+	// minimum and let the VM burst above it (observed 20 vCPU), which is what the split kept as
+	// `modal-vm-burst`. The unqualified "Modal (VM)" label now belongs to the fixed variant.
+	"modal-vm": "modal-vm-burst",
+	daytona: "daytona-vm-zen5-burst",
+	// `daytona-vm` → the zen5 burst variant: every committed `daytona-vm` run booted the v2 Linux VM on
+	// Zen 5 with a CPU guarantee that could burst above it, which is what the split kept as
+	// daytona-vm-zen5-burst. Its pre-split guarantee (4 vCPU, ceiling 8) differed from the new burst
+	// floor, so those runs are the closest historical analogue, not the same configuration.
+	"daytona-vm": "daytona-vm-zen5-burst",
 });
 
 /**
@@ -345,6 +354,32 @@ export function hourlyCostAtTargetSpec(
 		const component = components.get(id) as PricingComponent;
 		return total + component.usdPerUnitHour * pricingQuantityAtTargetSpec(component, targetSpec);
 	}, 0);
+}
+
+/**
+ * Every per-sandbox charge for one sandbox-hour at the target, disk included: `at_most` when a
+ * component bills only while busy, `at_least` when one bills usage above the reservation.
+ */
+export function fullHourlyPrice(
+	meta: ProviderMeta,
+	targetSpec: TargetSpec = TARGET_SPEC,
+): { usdPerHour: number; accuracy: "exact" | "at_most" | "at_least" } | null {
+	const pricing = meta.pricing;
+	if (pricing.model !== "published") return null;
+	const ids = pricing.fullPriceComponentIds;
+	const components = pricing.components.filter((c) => ids === undefined || ids.includes(c.id));
+	const bases = new Set(components.map((c) => c.billingBasis));
+	return {
+		usdPerHour: components.reduce(
+			(total, c) => total + c.usdPerUnitHour * pricingQuantityAtTargetSpec(c, targetSpec),
+			0,
+		),
+		accuracy: bases.has("active")
+			? "at_most"
+			: bases.has("max_request_or_usage") || bases.has("provisioned_plus_burst")
+				? "at_least"
+				: "exact",
+	};
 }
 
 /** Where a provider's driver module lives, derived from its id unless it is an isolation variant. */

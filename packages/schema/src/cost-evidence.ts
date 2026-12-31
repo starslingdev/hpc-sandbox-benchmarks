@@ -1,7 +1,7 @@
 import { type } from "arktype";
 import { canonicalJsonString, PROVIDER_RESPONSE_LIMITS } from "./canonical-json.ts";
 import { runIdSchema } from "./identifiers.ts";
-import { providerIdSchema } from "./provider-parsers.ts";
+import { recordedProviderIdSchema } from "./provider-parsers.ts";
 import { suiteNameSchema } from "./suites.ts";
 
 const boundedString = (maximum: number) =>
@@ -21,7 +21,7 @@ const finiteNonNegativeNumber = type("number >= 0").narrow(
 /** Identity of one benchmark sandbox cell. */
 export const providerCostCellSchema = type({
 	runId: runIdSchema,
-	providerId: providerIdSchema,
+	providerId: recordedProviderIdSchema,
 	suite: suiteNameSchema,
 	"replicateIndex?": "number.integer >= 0",
 }).onUndeclaredKey("reject");
@@ -122,6 +122,22 @@ export const providerCostEvidenceSchema = observedProviderCostEvidenceSchema.or(
 	missingProviderCostEvidenceSchema,
 );
 export type ProviderCostEvidence = typeof providerCostEvidenceSchema.infer;
+
+/**
+ * The usage quantity that says how long the provider billed the sandbox for: its billed lifetime,
+ * create to delete, in seconds. A bill covers that whole lifetime — boot, setup, untimed warm-ups —
+ * so pricing only part of it (one pipeline's timed steps) needs this denominator. Optional: a hook
+ * whose API reports money alone omits it, and its bill then cannot be split.
+ */
+export const BILLED_WALL_SECONDS = { resource: "wall_seconds", unit: "s" } as const;
+
+/** The record's {@link BILLED_WALL_SECONDS}, or undefined when it carries none (or a zero). */
+export function billedWallSeconds(record: ObservedProviderCostEvidence): number | undefined {
+	const usage = record.usage.find(
+		(u) => u.resource === BILLED_WALL_SECONDS.resource && u.unit === BILLED_WALL_SECONDS.unit,
+	);
+	return usage !== undefined && usage.quantity > 0 ? usage.quantity : undefined;
+}
 
 /** Deterministic identity of one Run/provider/suite/replicate cell. */
 export function providerCostCellKey(record: Pick<ProviderCostEvidence, "cell">): string {

@@ -176,10 +176,9 @@ type StepProvidedInput = Omit<NormalizedProviderInput, "source"> & {
 	>;
 };
 
-const SHARED_VARIANT_GROUPS = [
-	["daytona-vm", "daytona-container"],
-	["modal-gvisor", "modal-vm"],
-] as const;
+// Isolation variants billed from one rate card. Daytona's are not: daytona-container runs on the v0
+// control plane (per-vCPU rates) and daytona-vm on v2 (per-core rates by CPU generation).
+const SHARED_VARIANT_GROUPS = [["modal-gvisor", "modal-vm-fixed", "modal-vm-burst"]] as const;
 
 export function assertProviderIdSyntax(ids: readonly string[] = PROVIDER_IDS): void {
 	for (const id of ids) {
@@ -220,7 +219,7 @@ export function validateProviderModules(
 	}
 
 	// Baked artifacts share one canonical base name. Separate vendors own separate control-plane
-	// namespaces and may safely reuse it (e2b/Novita/Runloop do); variants of the same vendor do not.
+	// namespaces and may safely reuse it (e2b/Novita do); variants of the same vendor do not.
 	// Their declared suffix is therefore the collision key that keeps bake/promote from overwriting a
 	// sibling artifact while validating a different one.
 	const bakedNamesByVendor = new Map<string, Map<string, ProviderId>>();

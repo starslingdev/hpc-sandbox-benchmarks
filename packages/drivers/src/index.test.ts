@@ -14,14 +14,17 @@ describe("generated driver loader", () => {
 	test("exposes exactly the unwaived provider modules without eager vendor evaluation", () => {
 		expect(Object.keys(DRIVERS)).toEqual([
 			"e2b",
-			"daytona-vm",
+			"daytona-vm-zen5",
+			"daytona-vm-zen5-burst",
+			"daytona-vm-arm",
+			"daytona-vm-arm-burst",
 			"daytona-container",
 			"blaxel",
 			"microsandbox-cloud",
 			"modal-gvisor",
-			"modal-vm",
+			"modal-vm-fixed",
+			"modal-vm-burst",
 			"novita",
-			"runloop",
 			"namespace",
 			"vercel",
 			"runcloud",
@@ -29,6 +32,10 @@ describe("generated driver loader", () => {
 			"boat",
 			"freestyle",
 			"brezel",
+			"digitalocean",
+			"baseten",
+			"createos",
+			"tangle",
 		]);
 		expect(Object.values(DRIVERS).every((load) => typeof load === "function")).toBe(true);
 		expect(Object.isFrozen(DRIVERS)).toBe(true);

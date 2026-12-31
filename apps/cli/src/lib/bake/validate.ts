@@ -3,27 +3,28 @@
 // it's unit-testable without the env-backed config.
 import type { ProviderId } from "@sandbox-benchmarks/schema";
 import type { DriverResolvedArtifact } from "@sandbox-benchmarks/schema/driver-schemas";
+import type { DaytonaVmVariantId } from "@sandbox-benchmarks/schema/toolchain";
 
 export { baseImageUse } from "@sandbox-benchmarks/schema/provider-artifacts";
 
 export interface CandidateRefs {
 	freestyleSnapshotCandidate?: string;
 	e2bTemplateCandidate: string;
-	/** Candidate LINUX_VM snapshot for daytona-vm. */
-	daytonaSnapshotCandidate: string;
+	/** Candidate LINUX_VM v2 image name for each daytona-vm variant. */
+	daytonaVmSnapshotCandidate: Readonly<Record<DaytonaVmVariantId, string>>;
 	/** Candidate CONTAINER snapshot for daytona-container (its own snapshot + region). */
 	daytonaContainerSnapshotCandidate: string;
 	/** Candidate template on Novita's E2B-compatible control plane (its own namespace). */
 	novitaTemplateCandidate: string;
-	/** Candidate Blueprint on Runloop's control plane. */
-	runloopBlueprintCandidate: string;
 	/** Candidate sandbox image in the Blaxel workspace registry. */
 	blaxelImageCandidate: string;
+	/** Candidate sandbox image in the Baseten team's image registry. */
+	basetenImageCandidate: string;
 	toolchainImageCandidate: string;
 	/** Candidate image mirrored into the linked project's Vercel Container Registry. */
 	vercelImageCandidate: string;
-	/** daytona-vm runner target (us-west-2; undefined → account default). */
-	daytonaVmTarget?: string;
+	/** Each daytona-vm variant's v2 region (DAYTONA_VM_REGIONS). */
+	daytonaVmTarget: Readonly<Record<DaytonaVmVariantId, string>>;
 	/** daytona-container runner target (us-west-2; undefined → account default). */
 	daytonaContainerTarget?: string;
 }
@@ -42,12 +43,15 @@ function candidateLaunch(id: ProviderId, refs: CandidateRefs): CandidateLaunch {
 				artifact: { kind: "baked", ref: refs.e2bTemplateCandidate },
 				createOptions: { snapshotId: refs.e2bTemplateCandidate },
 			};
-		case "daytona-vm":
+		case "daytona-vm-zen5":
+		case "daytona-vm-zen5-burst":
+		case "daytona-vm-arm":
+		case "daytona-vm-arm-burst":
 			return {
-				artifact: { kind: "baked", ref: refs.daytonaSnapshotCandidate },
+				artifact: { kind: "baked", ref: refs.daytonaVmSnapshotCandidate[id] },
 				createOptions: {
-					snapshotId: refs.daytonaSnapshotCandidate,
-					...(refs.daytonaVmTarget ? { target: refs.daytonaVmTarget } : {}),
+					snapshotId: refs.daytonaVmSnapshotCandidate[id],
+					target: refs.daytonaVmTarget[id],
 				},
 			};
 		case "daytona-container":
@@ -59,7 +63,8 @@ function candidateLaunch(id: ProviderId, refs: CandidateRefs): CandidateLaunch {
 				},
 			};
 		case "modal-gvisor":
-		case "modal-vm":
+		case "modal-vm-fixed":
+		case "modal-vm-burst":
 		// Same candidate image as modal-gvisor; the VM runtime is selected by the adapter's base
 		// createOptions (experimentalOptions:{vm_runtime:true}), which validate-run.ts preserves
 		// through the spread — so this candidate override, like modal-gvisor's, is only the templateId.
@@ -74,8 +79,14 @@ function candidateLaunch(id: ProviderId, refs: CandidateRefs): CandidateLaunch {
 				artifact: { kind: "baked", ref: refs.blaxelImageCandidate },
 				createOptions: { image: `${refs.blaxelImageCandidate}:latest` },
 			};
+		case "baseten":
+			return {
+				artifact: { kind: "baked", ref: refs.basetenImageCandidate },
+				createOptions: { image: `${refs.basetenImageCandidate}:latest` },
+			};
 		case "boat":
 		case "brezel":
+		case "createos":
 			// Stock or externally prepared image — no candidate artifact to point at.
 			return { artifact: { kind: "none" }, createOptions: {} };
 		case "freestyle":
@@ -91,15 +102,14 @@ function candidateLaunch(id: ProviderId, refs: CandidateRefs): CandidateLaunch {
 				artifact: { kind: "baked", ref: refs.novitaTemplateCandidate },
 				createOptions: { snapshotId: refs.novitaTemplateCandidate },
 			};
-		case "runloop":
-			return {
-				artifact: { kind: "baked", ref: refs.runloopBlueprintCandidate },
-				createOptions: { blueprint_name: refs.runloopBlueprintCandidate },
-			};
 		case "namespace":
 		// No template/snapshot system — points create() at the candidate image directly, same as modal.
 		case "runcloud":
 		// The native SDK boots an arbitrary OCI image directly; there is no template to bake.
+		case "digitalocean":
+		// MicroVMs boot `source.oci_ref` directly; there is no template to bake.
+		case "tangle":
+		// The create's `environment` boots an arbitrary OCI ref; there is no template to bake.
 		case "tama":
 			// `tama new --image` pulls an arbitrary OCI ref at create time, so the candidate boots the same
 			// way the published version does; there is no provider-side artifact.

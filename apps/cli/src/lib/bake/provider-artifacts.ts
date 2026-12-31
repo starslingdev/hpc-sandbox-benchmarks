@@ -21,13 +21,13 @@ import {
 	isMirroredProviderId,
 	REGISTRY,
 } from "@sandbox-benchmarks/schema/providers";
+import { bakeBasetenImage } from "./baseten.ts";
 import { bakeBlaxelImage } from "./blaxel.ts";
 import { bakeDaytonaContainerSnapshot, bakeDaytonaVmSnapshot } from "./daytona.ts";
 import { bakeE2bTemplate } from "./e2b.ts";
 import { bakeFreestyleSnapshot } from "./freestyle.ts";
 import { promoteImage } from "./image.ts";
 import { bakeNovitaTemplate } from "./novita.ts";
-import { bakeRunloopBlueprint } from "./runloop.ts";
 import type { Log } from "./types.ts";
 
 export type BakeProviderArtifact = (
@@ -42,12 +42,15 @@ export type BakeProviderArtifact = (
  */
 export const BAKED_ARTIFACT_BUILDERS = {
 	e2b: bakeE2bTemplate,
-	"daytona-vm": bakeDaytonaVmSnapshot,
+	"daytona-vm-zen5": bakeDaytonaVmSnapshot("daytona-vm-zen5"),
+	"daytona-vm-zen5-burst": bakeDaytonaVmSnapshot("daytona-vm-zen5-burst"),
+	"daytona-vm-arm": bakeDaytonaVmSnapshot("daytona-vm-arm"),
+	"daytona-vm-arm-burst": bakeDaytonaVmSnapshot("daytona-vm-arm-burst"),
 	"daytona-container": bakeDaytonaContainerSnapshot,
 	blaxel: bakeBlaxelImage,
 	novita: bakeNovitaTemplate,
-	runloop: bakeRunloopBlueprint,
 	freestyle: bakeFreestyleSnapshot,
+	baseten: bakeBasetenImage,
 } as const satisfies Record<BakedProviderId, BakeProviderArtifact>;
 
 export function buildBakedProviderArtifact(

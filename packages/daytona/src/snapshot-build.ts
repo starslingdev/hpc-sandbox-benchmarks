@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import type { RegistryPushAccessDto } from "@daytona/api-client";
 import { Configuration, DockerRegistryApi, SnapshotsApi } from "@daytona/api-client";
-import type { DaytonaConfig, SandboxClass } from "@daytona/sdk";
+import type { RootOnlyConfigV0 as DaytonaConfig, SandboxClass } from "@daytona/sdk/v0";
 
 import type { EnvOf } from "@sandbox-benchmarks/driver";
 import type { BuildCommandRunner, OciArtifactBuilder } from "@sandbox-benchmarks/driver/artifact";
 import { defineArtifactBuilder, runBuildCommand } from "@sandbox-benchmarks/driver/artifact";
+import { DAYTONA_CONTAINER_DISK_GB } from "./container-disk.ts";
 import type { DaytonaId } from "./shared.ts";
 
 type Log = (line: string) => void;
@@ -414,10 +415,12 @@ export function daytonaArtifactBuilder<P extends DaytonaId>(
 
 		const deleted = await deleteExistingSnapshots(daytona, name, request.replace, sleep, log);
 		try {
+			// Containers in this org reject disk above DAYTONA_CONTAINER_DISK_GB (toolchain bake 43780173359).
+			const diskGb = variant.sandboxClass === "container" ? DAYTONA_CONTAINER_DISK_GB : spec.diskGb;
 			const params = {
 				name,
 				image: transientRef,
-				resources: { cpu: spec.vcpus, memory: spec.memoryGb, disk: spec.diskGb },
+				resources: { cpu: spec.vcpus, memory: spec.memoryGb, disk: diskGb },
 				regionId: target,
 				sandboxClass: variant.sandboxClass,
 			};

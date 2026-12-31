@@ -254,7 +254,7 @@ bench_cmd() {
 
 # --- Phoronix Test Suite (PTS) helpers ---
 
-# The toolchain bakes profiles as root under /var/lib, but E2B-compatible providers (Runloop) inject
+# The toolchain bakes profiles as root under /var/lib, but some providers inject
 # an unprivileged runtime user. Keep the installed profiles SHARED via the one path PTS 10.8.4 gives
 # its own env override, and leave that user's mutable state on PTS's own per-user default:
 #
@@ -267,7 +267,7 @@ bench_cmd() {
 #     `set -e` when HOME is unset or unwritable. Pointing that user at the baked root is what breaks —
 #     root's core.pt2so is mode 0600, and PTS expands its non-daemon ResultsDirectory through HOME
 #     regardless of the override, so the shared setting both warns on every invocation and leaves the
-#     composite finder below searching a tree PTS never writes.
+#     composite finder below searching a tree PTS never writes. (HOME-relocated state: PTS_STATE_SELECT_SH.)
 #
 # Root keeps the explicit override: redundant when PTS reaches its daemonized branch (writable /var/lib
 # AND /etc force PTS_USER_PATH to the baked root anyway), load-bearing when it does not.
@@ -276,12 +276,13 @@ bench_cmd() {
 # generated smoke probe interpolate; this file cannot import TS, so the copy is gated as text by
 # tooling/repo-checks/src/pts-state-alignment.test.ts.
 if [ -d /var/lib/phoronix-test-suite ]; then
-	export PTS_TEST_INSTALL_ROOT_PATH=/var/lib/phoronix-test-suite/installed-tests/
-	if [ "$(id -u)" -eq 0 ]; then
-		export PTS_USER_PATH_OVERRIDE=/var/lib/phoronix-test-suite/
-	else
-		unset PTS_USER_PATH_OVERRIDE
-	fi
+	case "${PTS_USER_PATH_OVERRIDE:-}" in
+	"${HOME:-/nonexistent}"/*) ;; # the provider relocated PTS state and installs into HOME
+	*)
+		export PTS_TEST_INSTALL_ROOT_PATH=/var/lib/phoronix-test-suite/installed-tests/
+		if [ "$(id -u)" -eq 0 ]; then export PTS_USER_PATH_OVERRIDE=/var/lib/phoronix-test-suite/; else unset PTS_USER_PATH_OVERRIDE; fi
+		;;
+	esac
 fi
 
 # Locate PTS's effective data directory — where it keeps MUTABLE state (core.pt2so, user-config.xml,
@@ -484,6 +485,9 @@ _pts_install_diagnostics() {
 	echo "resolved pts_user_dir=${pts_dir}"
 	echo "resolved pts_install_root=$(pts_install_root)"
 	echo "resolved pts_config_file=$(pts_config_file)"
+	# An install that hit ENOSPC cannot even write its install-failed.log, so show free space here.
+	echo "  free space (df -Ph, HOME / install root / tmp):"
+	df -Ph "$HOME" "$(pts_install_root)" "${TMPDIR:-/tmp}" 2>/dev/null | sed 's/^/    /' || true
 	for d in "${data_dirs[@]}"; do
 		[ -e "$d/core.pt2so" ] && echo "  core.pt2so present in: $d"
 	done
@@ -581,6 +585,8 @@ _configure_pts_batch() {
 	# failure this check exists to prevent. A missing config means batch-setup wrote nothing at all.
 	cfg="$(pts_config_file)"
 	[ -f "$cfg" ] || return 1
+	# PTS expands `~` in its config through getpwuid, so HOME-relocated state needs absolute paths.
+	case "${PTS_USER_PATH_OVERRIDE:-}" in "${HOME:-/nonexistent}"/*) sed -i "s#~/#${HOME}/#g" "$cfg" ;; esac
 	grep -q "<RunAllTestCombinations>${want}</RunAllTestCombinations>" "$cfg"
 }
 
@@ -1117,6 +1123,24 @@ run_realworld_pts() {
 		"${REPO_ROOT}/lib/pts/realworld/install.sh" \
 		"${REPO_ROOT}/lib/pts/realworld/realworld-runner.sh" \
 		"${REPO_ROOT}/lib/pts/realworld/openclaw-lint.mjs"
+
+	# Persist the sandbox's task budget through PTS's per-test environment changes.
+	if [ -n "${REALWORLD_TASK_MEM_MAX_BYTES:-}" ]; then
+		case "$REALWORLD_TASK_MEM_MAX_BYTES" in
+		*[!0-9]*)
+			echo "ERROR: REALWORLD_TASK_MEM_MAX_BYTES must be a positive integer" >&2
+			return 1
+			;;
+		esac
+		if [ "$REALWORLD_TASK_MEM_MAX_BYTES" -le 0 ]; then
+			echo "ERROR: REALWORLD_TASK_MEM_MAX_BYTES must be a positive integer" >&2
+			return 1
+		fi
+		# Expand the fallback when PTS sources target.env, preserving per-profile limits.
+		# shellcheck disable=SC2016
+		printf '\nREALWORLD_TASK_MEM_MAX_BYTES=${REALWORLD_TASK_MEM_MAX_BYTES:-%s}\n' "$REALWORLD_TASK_MEM_MAX_BYTES" \
+			>> "$(pts_user_dir)/test-profiles/local/${profile}/target.env"
+	fi
 
 	run_pts_benchmark "local/${profile}" "$prefix"
 }

@@ -35,11 +35,6 @@ name: Toolchain image
 #              build is not reproducible, so a rebuild would quietly hand it a different `:vN`).
 #   promote    off ⇒ the publish job is skipped: bake + verify, look at the report, promote later.
 #
-# The canonical use is adding a provider to a version everyone else already runs — e.g. Runloop on v8:
-#   1. providers=runloop, build=skip, promote=false → bake + verify a candidate Blueprint, nothing public
-#   2. providers=runloop, build=skip, promote=true  → publish just the Runloop v8 Blueprint
-# Neither dispatch runs the shared build job: Runloop derives its candidate/version Blueprints from
-# the one already-published base during bake/promote.
 #
 # Cross-cutting GitHub Actions mechanics live in .github/actions/* composites (setup, ghcr login,
 # input validation, package-visibility guard, summaries); provider bake/verify/promote logic lives in
@@ -171,6 +166,47 @@ jobs:
           source-ref: ${{ github.sha }}
           verify: bash packages/templates/images/build.sh
 
+  # Same gate on arm64. The base is published for both architectures (the Daytona arm variants import
+  # only an image with an arm64 manifest), so a change that breaks only the arm64 build — an apt
+  # package or mise tool without an arm64 build, a profile that won't compile there — must fail the PR,
+  # not the release. Native arm64 (GitHub's hosted runner, free on this public repo) rather than QEMU:
+  # the PTS profiles compile from source, which is impractically slow under emulation.
+  pr-gate-arm64:
+    name: Build base + docker smoke (arm64)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    # 4 vCPUs against the amd64 gate's 8, so the profile compile takes roughly twice as long.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          buildx: "true"
+      - name: Build base (no push) + docker smoke
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Base only: the provider variants are amd64 images (some start FROM amd64-only vendor bases).
+          BUILD_VARIANTS: "0"
+        run: |
+          set -euo pipefail
+          name="$(bun packages/templates/src/pins.ts | sed -n 's/^IMAGE_NAME=//p')"
+          bash packages/templates/images/build.sh
+          smoke_script="$(bun packages/templates/src/smoke.ts --bash)"
+          docker run --rm "${name}:dev" bash -lc "$smoke_script"
+      - name: Release summary
+        if: always()
+        uses: ./.github/actions/release-summary
+        with:
+          phase: pr-gate
+          status: ${{ job.status }}
+          mode: pr-gate
+          source-ref: ${{ github.sha }}
+          verify: bash packages/templates/images/build.sh
+
   # ── Release lane ─────────────────────────────────────────────────────────────────────────────────
   # PLAN: validate inputs/pins (credential-free), then resolve identity and emit ONE release plan that
   # every downstream job consumes. The plan decides `skip` (immutable version already published and not
@@ -259,7 +295,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload release plan
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-plan-${{ github.run_id }}
           path: release-plan.json
@@ -288,10 +324,58 @@ jobs:
   # Dynamic job skipping #1: `build: skip` drops this job entirely (`run-build` is false), so a re-verify,
   # a promote of an already-staged candidate, or a scoped backfill onto a published version spends no
   # build at all. Everything downstream tolerates this job being skipped (see `bake`).
-  build:
-    name: Build + push candidate
+  # BUILD (arm64 half): the same base, built natively on arm64 and pushed under the per-arch staging
+  # tag `:vN-candidate-arm64`. The amd64 `build` job below waits for it and folds its digest into the
+  # candidate image index, so every downstream phase still pins ONE ref — the two-platform index.
+  build-arm64:
+    name: Build + push candidate (arm64)
     needs: plan
     if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.run-build == 'true'
+    runs-on: ubuntu-24.04-arm
+    # 4 vCPUs: roughly twice the amd64 build's compile time.
+    timeout-minutes: 90
+    environment: privileged
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest-ref: ${{ steps.build.outputs.arch-digest-ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          buildx: "true"
+      - name: GHCR session
+        uses: ./.github/actions/ghcr-login
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build + push arm64 image
+        id: build
+        env:
+          BUILD_REF: ${{ github.sha }}
+          BUILD_VERSION: ${{ needs.plan.outputs.toolchain-version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_VARIANTS: "0"
+        run: |
+          set -euo pipefail
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export BUILD_DATE
+          bun apps/cli/src/bin/build-candidate.ts --arch arm64
+
+  build:
+    name: Build + push candidate
+    needs: [plan, build-arm64]
+    # Runs even when build-arm64 failed, and then fails itself on the missing arm64 ref below. Skipping
+    # instead would read to `bake` as a deliberate `build: skip` and bake a stale candidate.
+    if: >
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.skip != 'true' &&
+      needs.plan.outputs.run-build == 'true'
     # 8 vCPUs — the same compile-bound base-image build as pr-gate (see the note there), and it sits on
     # the critical path of every release: nothing bakes until the candidate is pushed.
     runs-on: starsling-ubuntu-24.04-8
@@ -326,11 +410,14 @@ jobs:
         env:
           BUILD_REF: ${{ github.sha }}
           BUILD_VERSION: ${{ needs.plan.outputs.toolchain-version }}
+          # The arm64 image build-arm64 pushed; build-candidate.ts indexes it beside this amd64 build.
+          ARM64_CANDIDATE_REF: ${{ needs.build-arm64.outputs.digest-ref }}
           # Same mise rate-limit fix as pr-gate: the release build runs the identical build.sh, so give
           # it the authenticated GitHub API limit too. Built-in token; this job is already privileged.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          : "${ARM64_CANDIDATE_REF:?build-arm64 produced no arm64 image; refusing to publish an amd64-only candidate}"
           # Declare then assign so the command substitution's exit status isn't masked (SC2155).
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           export BUILD_DATE
@@ -340,7 +427,7 @@ jobs:
           bun apps/cli/src/bin/build-candidate.ts build-metadata.json
       - name: Upload build metadata
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-metadata-${{ github.run_id }}
           path: build-metadata.json
@@ -377,7 +464,7 @@ jobs:
     name: Bake + verify (${{ matrix.provider }})
     concurrency:
       # >>> generated: provider-account-group-bake — bun run generate-provider-wiring
-      group: benchmark-account-${{ (matrix.provider == 'daytona-vm' || matrix.provider == 'daytona-container') && 'daytona' || (matrix.provider == 'modal-gvisor' || matrix.provider == 'modal-vm') && 'modal' || matrix.provider }}
+      group: benchmark-account-${{ (matrix.provider == 'daytona-vm-zen5' || matrix.provider == 'daytona-vm-zen5-burst' || matrix.provider == 'daytona-vm-arm' || matrix.provider == 'daytona-vm-arm-burst' || matrix.provider == 'daytona-container') && 'daytona' || (matrix.provider == 'modal-gvisor' || matrix.provider == 'modal-vm-fixed' || matrix.provider == 'modal-vm-burst') && 'modal' || matrix.provider }}
       # <<< end generated: provider-account-group-bake
       cancel-in-progress: false
       queue: max
@@ -511,21 +598,17 @@ jobs:
           # >>> generated: provider-inputs-bake — bun run generate-provider-wiring
           E2B_API_KEY: ${{ matrix.provider == 'e2b' && secrets.E2B_API_KEY || '' }}
           E2B_TEMPLATE: ${{ matrix.provider == 'e2b' && (env.E2B_TEMPLATE || vars.E2B_TEMPLATE || secrets.E2B_TEMPLATE) || '' }}
-          DAYTONA_API_KEY: ${{ (matrix.provider == 'daytona-vm' || matrix.provider == 'daytona-container') && secrets.DAYTONA_API_KEY || '' }}
-          DAYTONA_TARGET: ${{ matrix.provider == 'daytona-vm' && (env.DAYTONA_TARGET || vars.DAYTONA_TARGET || secrets.DAYTONA_TARGET || 'us-west-2') || '' }}
-          DAYTONA_SNAPSHOT: ${{ matrix.provider == 'daytona-vm' && (env.DAYTONA_SNAPSHOT || vars.DAYTONA_SNAPSHOT || secrets.DAYTONA_SNAPSHOT) || '' }}
-          DAYTONA_CONTAINER_TARGET: ${{ matrix.provider == 'daytona-container' && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us-west-2') || '' }}
+          DAYTONA_API_KEY: ${{ (matrix.provider == 'daytona-vm-zen5' || matrix.provider == 'daytona-vm-zen5-burst' || matrix.provider == 'daytona-vm-arm' || matrix.provider == 'daytona-vm-arm-burst' || matrix.provider == 'daytona-container') && secrets.DAYTONA_API_KEY || '' }}
+          DAYTONA_CONTAINER_TARGET: ${{ matrix.provider == 'daytona-container' && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us') || '' }}
           DAYTONA_CONTAINER_SNAPSHOT: ${{ matrix.provider == 'daytona-container' && (env.DAYTONA_CONTAINER_SNAPSHOT || vars.DAYTONA_CONTAINER_SNAPSHOT || secrets.DAYTONA_CONTAINER_SNAPSHOT) || '' }}
           BL_API_KEY: ${{ matrix.provider == 'blaxel' && secrets.BL_API_KEY || '' }}
           BL_WORKSPACE: ${{ matrix.provider == 'blaxel' && secrets.BL_WORKSPACE || '' }}
           MSB_API_KEY: ${{ matrix.provider == 'microsandbox-cloud' && secrets.MSB_API_KEY || '' }}
           MSB_API_URL: ${{ matrix.provider == 'microsandbox-cloud' && (env.MSB_API_URL || vars.MSB_API_URL || secrets.MSB_API_URL) || '' }}
-          MODAL_TOKEN_ID: ${{ (matrix.provider == 'modal-gvisor' || matrix.provider == 'modal-vm') && secrets.MODAL_TOKEN_ID || '' }}
-          MODAL_TOKEN_SECRET: ${{ (matrix.provider == 'modal-gvisor' || matrix.provider == 'modal-vm') && secrets.MODAL_TOKEN_SECRET || '' }}
+          MODAL_TOKEN_ID: ${{ (matrix.provider == 'modal-gvisor' || matrix.provider == 'modal-vm-fixed' || matrix.provider == 'modal-vm-burst') && secrets.MODAL_TOKEN_ID || '' }}
+          MODAL_TOKEN_SECRET: ${{ (matrix.provider == 'modal-gvisor' || matrix.provider == 'modal-vm-fixed' || matrix.provider == 'modal-vm-burst') && secrets.MODAL_TOKEN_SECRET || '' }}
           NOVITA_API_KEY: ${{ matrix.provider == 'novita' && secrets.NOVITA_API_KEY || '' }}
           NOVITA_TEMPLATE: ${{ matrix.provider == 'novita' && (env.NOVITA_TEMPLATE || vars.NOVITA_TEMPLATE || secrets.NOVITA_TEMPLATE) || '' }}
-          RUNLOOP_API_KEY: ${{ matrix.provider == 'runloop' && secrets.RUNLOOP_API_KEY || '' }}
-          RUNLOOP_BLUEPRINT: ${{ matrix.provider == 'runloop' && (env.RUNLOOP_BLUEPRINT || vars.RUNLOOP_BLUEPRINT || secrets.RUNLOOP_BLUEPRINT) || '' }}
           NSC_TOKEN_FILE: ${{ steps.namespace.outputs.token-file }}
           VERCEL_OIDC_TOKEN: ${{ matrix.provider == 'vercel' && steps.vercel-auth.outcome == 'success' && env.VERCEL_OIDC_TOKEN || '' }}
           VERCEL_TEAM_SLUG: ${{ matrix.provider == 'vercel' && (env.VERCEL_TEAM_SLUG || vars.VERCEL_TEAM_SLUG || secrets.VERCEL_TEAM_SLUG) || '' }}
@@ -542,6 +625,10 @@ jobs:
           BREZEL_API_URL: ${{ matrix.provider == 'brezel' && (env.BREZEL_API_URL || vars.BREZEL_API_URL || secrets.BREZEL_API_URL) || '' }}
           BREZEL_PROJECT_ID: ${{ matrix.provider == 'brezel' && (env.BREZEL_PROJECT_ID || vars.BREZEL_PROJECT_ID || secrets.BREZEL_PROJECT_ID) || '' }}
           BREZEL_ENVIRONMENT_REVISION: ${{ matrix.provider == 'brezel' && (env.BREZEL_ENVIRONMENT_REVISION || vars.BREZEL_ENVIRONMENT_REVISION || secrets.BREZEL_ENVIRONMENT_REVISION) || '' }}
+          DIGITAL_OCEAN_TOKEN: ${{ matrix.provider == 'digitalocean' && secrets.DIGITAL_OCEAN_TOKEN || '' }}
+          BASETEN_API_KEY: ${{ matrix.provider == 'baseten' && secrets.BASETEN_API_KEY || '' }}
+          CREATEOS_API_KEY: ${{ matrix.provider == 'createos' && secrets.CREATEOS_API_KEY || '' }}
+          TANGLE_API_KEY: ${{ matrix.provider == 'tangle' && secrets.TANGLE_API_KEY || '' }}
           # <<< end generated: provider-inputs-bake
           VERCEL_CANDIDATE_IMAGE: ${{ steps.vercel-vcr.outcome == 'success' && steps.vercel-vcr.outputs.digest-ref || '' }}
         run: |
@@ -571,7 +658,7 @@ jobs:
         run: docker logout vcr.vercel.com || true
       - name: Upload bake report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bake-${{ matrix.provider }}-${{ github.run_id }}
           path: bake-${{ matrix.provider }}.json
@@ -710,21 +797,17 @@ jobs:
           # >>> generated: provider-inputs-promote — bun run generate-provider-wiring
           E2B_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'e2b') && secrets.E2B_API_KEY || '' }}
           E2B_TEMPLATE: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'e2b') && (env.E2B_TEMPLATE || vars.E2B_TEMPLATE || secrets.E2B_TEMPLATE) || '' }}
-          DAYTONA_API_KEY: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container')) && secrets.DAYTONA_API_KEY || '' }}
-          DAYTONA_TARGET: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm') && (env.DAYTONA_TARGET || vars.DAYTONA_TARGET || secrets.DAYTONA_TARGET || 'us-west-2') || '' }}
-          DAYTONA_SNAPSHOT: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm') && (env.DAYTONA_SNAPSHOT || vars.DAYTONA_SNAPSHOT || secrets.DAYTONA_SNAPSHOT) || '' }}
-          DAYTONA_CONTAINER_TARGET: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container') && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us-west-2') || '' }}
+          DAYTONA_API_KEY: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-zen5') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-zen5-burst') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-arm') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-vm-arm-burst') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container')) && secrets.DAYTONA_API_KEY || '' }}
+          DAYTONA_CONTAINER_TARGET: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container') && (env.DAYTONA_CONTAINER_TARGET || vars.DAYTONA_CONTAINER_TARGET || secrets.DAYTONA_CONTAINER_TARGET || 'us') || '' }}
           DAYTONA_CONTAINER_SNAPSHOT: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'daytona-container') && (env.DAYTONA_CONTAINER_SNAPSHOT || vars.DAYTONA_CONTAINER_SNAPSHOT || secrets.DAYTONA_CONTAINER_SNAPSHOT) || '' }}
           BL_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'blaxel') && secrets.BL_API_KEY || '' }}
           BL_WORKSPACE: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'blaxel') && secrets.BL_WORKSPACE || '' }}
           MSB_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'microsandbox-cloud') && secrets.MSB_API_KEY || '' }}
           MSB_API_URL: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'microsandbox-cloud') && (env.MSB_API_URL || vars.MSB_API_URL || secrets.MSB_API_URL) || '' }}
-          MODAL_TOKEN_ID: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-gvisor') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-vm')) && secrets.MODAL_TOKEN_ID || '' }}
-          MODAL_TOKEN_SECRET: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-gvisor') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-vm')) && secrets.MODAL_TOKEN_SECRET || '' }}
+          MODAL_TOKEN_ID: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-gvisor') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-vm-fixed') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-vm-burst')) && secrets.MODAL_TOKEN_ID || '' }}
+          MODAL_TOKEN_SECRET: ${{ (contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-gvisor') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-vm-fixed') || contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'modal-vm-burst')) && secrets.MODAL_TOKEN_SECRET || '' }}
           NOVITA_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'novita') && secrets.NOVITA_API_KEY || '' }}
           NOVITA_TEMPLATE: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'novita') && (env.NOVITA_TEMPLATE || vars.NOVITA_TEMPLATE || secrets.NOVITA_TEMPLATE) || '' }}
-          RUNLOOP_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'runloop') && secrets.RUNLOOP_API_KEY || '' }}
-          RUNLOOP_BLUEPRINT: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'runloop') && (env.RUNLOOP_BLUEPRINT || vars.RUNLOOP_BLUEPRINT || secrets.RUNLOOP_BLUEPRINT) || '' }}
           NSC_TOKEN_FILE: ${{ steps.namespace.outputs.token-file }}
           VERCEL_OIDC_TOKEN: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'vercel') && steps.vercel-auth.outcome == 'success' && env.VERCEL_OIDC_TOKEN || '' }}
           VERCEL_TEAM_SLUG: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'vercel') && (env.VERCEL_TEAM_SLUG || vars.VERCEL_TEAM_SLUG || secrets.VERCEL_TEAM_SLUG) || '' }}
@@ -741,6 +824,10 @@ jobs:
           BREZEL_API_URL: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'brezel') && (env.BREZEL_API_URL || vars.BREZEL_API_URL || secrets.BREZEL_API_URL) || '' }}
           BREZEL_PROJECT_ID: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'brezel') && (env.BREZEL_PROJECT_ID || vars.BREZEL_PROJECT_ID || secrets.BREZEL_PROJECT_ID) || '' }}
           BREZEL_ENVIRONMENT_REVISION: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'brezel') && (env.BREZEL_ENVIRONMENT_REVISION || vars.BREZEL_ENVIRONMENT_REVISION || secrets.BREZEL_ENVIRONMENT_REVISION) || '' }}
+          DIGITAL_OCEAN_TOKEN: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'digitalocean') && secrets.DIGITAL_OCEAN_TOKEN || '' }}
+          BASETEN_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'baseten') && secrets.BASETEN_API_KEY || '' }}
+          CREATEOS_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'createos') && secrets.CREATEOS_API_KEY || '' }}
+          TANGLE_API_KEY: ${{ contains(fromJSON(needs.plan.outputs.matrix).include.*.provider, 'tangle') && secrets.TANGLE_API_KEY || '' }}
           # <<< end generated: provider-inputs-promote
           VERCEL_CANDIDATE_IMAGE: ${{ steps.vercel-vcr.outcome == 'success' && steps.vercel-vcr.outputs.digest-ref || '' }}
         run: |
@@ -756,7 +843,7 @@ jobs:
         run: docker logout vcr.vercel.com || true
       - name: Upload promote payload
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: promote-payload-${{ github.run_id }}
           path: promote-payload.json

@@ -29,6 +29,8 @@ export interface MetricFigureRow {
 	/** Retained trials, and the sandboxes they came from. */
 	readonly n: number;
 	readonly sandboxes: number;
+	/** Shown in place of `best`: a cost chart's `billed` or `estimated`. */
+	readonly badge?: string;
 }
 
 export interface MetricFigure {
@@ -44,6 +46,12 @@ export interface MetricFigure {
 	/** True for a metric derived from other metrics and published pricing rather than measured —
 	 *  an environment without a row simply has no published price, which is not a coverage gap. */
 	readonly derived: boolean;
+	/**
+	 * True for a provider-reported billed cost (the board's Measured cost section) rather than a
+	 * benchmark metric: the bar is a median bill, the whisker spans the lowest and highest bill, and
+	 * nothing is ranked, so no row wears the badge. Absent means a ranked metric.
+	 */
+	readonly measured?: boolean;
 	/** Ranked best-first, exactly as the board orders its table. */
 	readonly rows: readonly MetricFigureRow[];
 	/** Validated environments with no result for this metric: outcome and reason, no bar. */
@@ -54,8 +62,22 @@ export interface MetricFigure {
 	}[];
 }
 
+/** The cost-vs-time scatter: one point per environment's three-pipeline total. */
+export interface ValueScatter {
+	readonly id: string;
+	readonly label: string;
+	readonly points: readonly {
+		readonly provider: string;
+		readonly label: string;
+		readonly costUsd: number;
+		readonly seconds: number;
+		readonly billed: boolean;
+	}[];
+}
+
 export interface MetricFigureModel {
 	/** Chartable metrics only (≥2 ranked environments), in the board's dimension and metric order. */
 	readonly metrics: readonly MetricFigure[];
 	readonly providers: readonly FigureProvider[];
+	readonly valueScatter?: ValueScatter;
 }

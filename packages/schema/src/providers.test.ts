@@ -64,21 +64,28 @@ const fixture: ProviderMeta = {
 describe("@sandbox-benchmarks/schema providers", () => {
 	it("pins the registered provider id set", () => {
 		expect(PROVIDERS.map((provider) => provider.id).sort()).toEqual([
+			"baseten",
 			"blaxel",
 			"boat",
 			"brezel",
+			"createos",
 			"daytona-container",
-			"daytona-vm",
+			"daytona-vm-arm",
+			"daytona-vm-arm-burst",
+			"daytona-vm-zen5",
+			"daytona-vm-zen5-burst",
+			"digitalocean",
 			"e2b",
 			"freestyle",
 			"microsandbox-cloud",
 			"modal-gvisor",
-			"modal-vm",
+			"modal-vm-burst",
+			"modal-vm-fixed",
 			"namespace",
 			"novita",
 			"runcloud",
-			"runloop",
 			"tama",
+			"tangle",
 			"vercel",
 		]);
 	});
@@ -104,7 +111,7 @@ describe("@sandbox-benchmarks/schema providers", () => {
 		expect(Object.isFrozen(PROVIDERS[0]?.artifact)).toBe(true);
 		expect(Object.isFrozen(PROVIDERS[0]?.inputs)).toBe(true);
 		expect(getProvider("modal")?.id).toBe("modal-gvisor");
-		expect(getProvider("daytona")?.id).toBe("daytona-vm");
+		expect(getProvider("daytona")?.id).toBe("daytona-vm-zen5-burst");
 		expect(getProvider("not-a-provider")).toBeUndefined();
 	});
 
@@ -246,35 +253,38 @@ describe("@sandbox-benchmarks/schema providers", () => {
 	it("pins exact target costs and shared isolation-variant pricing", () => {
 		const expected: Record<string, number> = {
 			e2b: 0.3312,
-			"daytona-vm": 0.3312,
 			"daytona-container": 0.3312,
 			novita: 0.23328,
-			runloop: 0.6336,
 			boat: 0.036,
+			// A fixed Daytona v2 variant's guarantee equals its ceiling, so its cost is exact:
+			// 2 cores x $0.235 (Zen 5) or $0.101 (arm, unverified tier) + 8 GiB x $0.0162.
+			"daytona-vm-zen5": 0.5996,
+			"daytona-vm-arm": 0.3316,
 		};
 		for (const [id, cost] of Object.entries(expected)) {
 			expect(hourlyCostAtTargetSpec(getProvider(id) as ProviderMeta)).toBeCloseTo(cost, 12);
 		}
-		expect(getProvider("modal-vm")?.pricing).toBe(getProvider("modal-gvisor")?.pricing);
+		expect(getProvider("modal-vm-burst")?.pricing).toBe(getProvider("modal-gvisor")?.pricing);
 		expect(hourlyCostAtTargetSpec(getProvider("modal-gvisor"))).toBeNull();
-		expect(hourlyCostAtTargetSpec(getProvider("modal-vm"))).toBeNull();
-		expect(getProvider("daytona-container")?.pricing).toBe(getProvider("daytona-vm")?.pricing);
+		expect(hourlyCostAtTargetSpec(getProvider("modal-vm-burst"))).toBeNull();
+		expect(hourlyCostAtTargetSpec(getProvider("daytona-vm-zen5-burst"))).toBeNull();
+		expect(hourlyCostAtTargetSpec(getProvider("daytona-vm-arm-burst"))).toBeNull();
 	});
 
 	it("records Daytona storage—not memory—allowance and excludes disk from exact cost", () => {
-		const pricing = published("daytona-vm");
+		const pricing = published("daytona-container");
 		expect(pricing.adjustments).toContainEqual(
 			expect.objectContaining({ resource: "disk", quantity: 5, scope: "per_sandbox" }),
 		);
 		expect(pricing.adjustments?.some((entry) => entry.resource === "memory")).toBe(false);
 		expect(pricing.targetHourlyCost).toEqual({ kind: "exact", componentIds: ["cpu", "memory"] });
-		expect(component("daytona-vm", "disk").usdPerUnitHour).toBeCloseTo(0.00000003 * 3600);
+		expect(component("daytona-container", "disk").usdPerUnitHour).toBeCloseTo(0.00000003 * 3600);
 	});
 
 	it("maps Modal's requested capped CPU and memory one-to-one", () => {
 		const cpu = component("modal-gvisor", "cpu");
 		const memory = component("modal-gvisor", "memory");
-		expect(cpu.vendorUnit).toContain("physical-core rate");
+		expect(cpu.vendorUnit).toContain("1 `cpu` unit per guest vCPU");
 		expect(cpu.billingBasis).toBe("max_request_or_usage");
 		expect(cpu.quantityRule).toEqual({
 			kind: "linear",
@@ -308,11 +318,11 @@ describe("@sandbox-benchmarks/schema providers", () => {
 				referenceQuantity("blaxel", "active-compute"),
 		).toBeCloseTo(0.3312);
 		expect(
-			component("microsandbox-cloud", "cpu-overage").usdPerUnitHour *
-				referenceQuantity("microsandbox-cloud", "cpu-overage") +
-				component("microsandbox-cloud", "memory-overage").usdPerUnitHour *
-					referenceQuantity("microsandbox-cloud", "memory-overage"),
-		).toBeCloseTo(0.3296);
+			component("microsandbox-cloud", "cpu").usdPerUnitHour *
+				referenceQuantity("microsandbox-cloud", "cpu") +
+				component("microsandbox-cloud", "memory").usdPerUnitHour *
+					referenceQuantity("microsandbox-cloud", "memory"),
+		).toBeCloseTo(0.216);
 		expect(
 			component("namespace", "prepaid").usdPerUnitHour * referenceQuantity("namespace", "prepaid"),
 		).toBeCloseTo(0.24);

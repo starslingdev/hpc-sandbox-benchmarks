@@ -4,7 +4,8 @@ Provider adapters may own a post-teardown cost-evidence hook. Billing API calls 
 the SDK-free results package, and observed evidence must identify the benchmark sandbox itself;
 organization/account/workspace/shared-app totals are context only. The run.cloud hook does not call
 or delta its organization-wide usage API and returns `not_sandbox_scoped`. Modal cost evidence lives
-on the Modal DriverModule (`packages/modal/src/shared.ts`), not on a leftover adapter.
+on the Modal DriverModule (`packages/modal/src/cost.ts`), not on a leftover adapter: it reports each
+sandbox's billed cost from `SandboxGetTimeRangeStats`, scoped by the sandbox's marker tag.
 
 **Role:** provider wiring — binds each schema provider to a computesdk runtime.
 
@@ -21,7 +22,7 @@ packages adapt their vendor SDK directly; Microsandbox uses a local `defineProvi
 Vercel's local provider starts from ComputeSDK's upstream adapter but uses pinned `@vercel/sandbox`
 v2, because the published wrapper still pins a pre-VCR SDK. run.cloud also uses a local
 `defineProvider` adapter over `@run-cloud/sdk`, for which no `@computesdk/*` wrapper is published.
-e2b, tama, modal-gvisor, and modal-vm are registered DriverModules (`packages/drivers`); this
+e2b, tama, modal-gvisor, and the modal-vm-* variants are registered DriverModules (`packages/drivers`); this
 package keeps only the remaining waived adapters. The package also owns benchmark create-time
 policy — the pinned `TARGET_SPEC` and toolchain image. The assembled `providers` registry joins
 schema metadata with `Record<LegacyAdapterId, ProviderAdapter>`; a waived provider without an

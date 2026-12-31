@@ -5,6 +5,7 @@
 // The PTS parser, per-file extraction, observed-spec reading, and Run writer all live under ./lib and
 // are implementation detail. This surface exposes only the entry points consumers (the CLI) need:
 // normalize a raw tree, write the Run, and summarize it.
+
 export { aggregateRuns } from "./lib/aggregate.ts";
 export {
 	type DatasetImpact,
@@ -51,6 +52,7 @@ export {
 	metricFigureFile,
 	metricFigureModelOf,
 	metricFigureNote,
+	pipelineCostFigureId,
 	type RenderedComparisonFigureHtml,
 	type RenderedLeaderboardFigureHtml,
 	renderComparisonFigureHtml,
@@ -81,6 +83,7 @@ export {
 	type LeaderboardMetric,
 	type LeaderboardMetricFigure,
 	type LeaderboardRow,
+	PIPELINE_COST_FIGURE_DIMENSION,
 	POOLED_BOARD_HEADING,
 	type ProviderRosterEntry,
 	REPO_URL,
@@ -93,6 +96,13 @@ export {
 	type DatasetCell,
 	type LeaderboardDataset,
 } from "./lib/leaderboard-datasets.ts";
+// Measured (provider-reported) cost, reachable from `Leaderboard.measuredCost`.
+export type {
+	MeasuredCostProvider,
+	MeasuredCostSuite,
+	MeasuredCostTally,
+	UnmeasuredReason,
+} from "./lib/measured-cost.ts";
 export { type NormalizeInput, normalizeResultsTree } from "./lib/normalize-tree.ts";
 export {
 	buildObservedMixtures,

@@ -90,21 +90,28 @@ describe("bench-suite driver vs legacy selection (Phase A unit 1)", () => {
 		const driverIds = Object.keys(DRIVERS);
 		const adapterIds: string[] = providers.map((provider) => provider.name);
 		expect(driverIds.sort()).toEqual([
+			"baseten",
 			"blaxel",
 			"boat",
 			"brezel",
+			"createos",
 			"daytona-container",
-			"daytona-vm",
+			"daytona-vm-arm",
+			"daytona-vm-arm-burst",
+			"daytona-vm-zen5",
+			"daytona-vm-zen5-burst",
+			"digitalocean",
 			"e2b",
 			"freestyle",
 			"microsandbox-cloud",
 			"modal-gvisor",
-			"modal-vm",
+			"modal-vm-burst",
+			"modal-vm-fixed",
 			"namespace",
 			"novita",
 			"runcloud",
-			"runloop",
 			"tama",
+			"tangle",
 			"vercel",
 		]);
 		expect([...driverIds, ...adapterIds].sort()).toEqual(PROVIDERS.map((meta) => meta.id).sort());
@@ -174,7 +181,9 @@ describe("createOwnedDriverSession", () => {
 
 		expect(session.releaseOwnership()).toBe(true);
 		expect(session.releaseOwnership()).toBe(false);
-		expect(await cleanupOwnedSandboxes()).toEqual([]);
+		// The owner registry is process-wide: other test files deliberately leave
+		// unresolved-cleanup sandboxes in it, so assert only that the sweep spared ours.
+		await cleanupOwnedSandboxes({ attempts: 1 });
 		expect(destroys).toBe(0);
 		await session.destroy();
 		expect(destroys).toBe(1);
@@ -240,10 +249,7 @@ describe("resolveDriverArtifact", () => {
 });
 
 describe("driverArtifactResolution", () => {
-	test("honors each Daytona variant's own snapshot override", () => {
-		expect(driverArtifactResolution("daytona-vm", { DAYTONA_SNAPSHOT: "vm-debug" })).toEqual({
-			ref: "vm-debug",
-		});
+	test("honors the Daytona container's own snapshot override", () => {
 		expect(
 			driverArtifactResolution("daytona-container", {
 				DAYTONA_CONTAINER_SNAPSHOT: "container-debug",

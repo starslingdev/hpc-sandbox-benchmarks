@@ -342,7 +342,16 @@ test("publication re-verifies the reviewed Runcloud source and exact diagnostic 
 	const recovery = await recoverExperimentCleanup(f.options);
 	const attempt = readExperimentAttempt(f.directory);
 	expect(() => verifyCleanupRecovery(f.plan, attempt)).not.toThrow();
-	expect(runcloudAmbiguousCreateName({ ...f.plan, sha: "b".repeat(40) }, attempt)).toBeUndefined();
+	expect(
+		runcloudAmbiguousCreateName(
+			{ ...f.plan, sha: "b".repeat(40) },
+			{ ...attempt, evidence: { ...attempt.evidence, sha: "b".repeat(40) } },
+		),
+	).toBe(
+		recovery.observation.kind === "runcloud-named-sandbox"
+			? recovery.observation.sandboxName
+			: undefined,
+	);
 	expect(() =>
 		verifyCleanupRecovery(f.plan, {
 			...attempt,
@@ -510,7 +519,7 @@ test("pre-execution recovery rejects unbound identities and measurement evidence
 		const allocation = JSON.parse(readFileSync(allocationPath, "utf8"));
 		if (change === "attempt") allocation.attempt = "other";
 		if (change === "account") allocation.account = "blaxel";
-		if (change === "provider") allocation.ref.provider = "modal-vm";
+		if (change === "provider") allocation.ref.provider = "modal-vm-burst";
 		writeFileSync(allocationPath, JSON.stringify(allocation));
 		const path = join(f.directory, "attempt.json");
 		const original = JSON.parse(readFileSync(path, "utf8"));

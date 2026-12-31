@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type {
+	BoundCostEvidenceCapability,
 	CreateRequest,
+	DriverCreateOptions,
 	DriverModule,
 	ProviderId,
 	SandboxDriver,
@@ -86,7 +88,14 @@ import {
 	withCleanupPreservingPrimaryError,
 	withOwnedSandbox,
 } from "./lib/sandbox-owner.ts";
-import { DIR, OBSERVED_SPECS_SCRIPT, REPO_REF, REPO_URL, setupSteps } from "./lib/setup.ts";
+import {
+	DIR,
+	OBSERVED_SPECS_SCRIPT,
+	PTS_FREE_DISK_KB,
+	REPO_REF,
+	REPO_URL,
+	setupSteps,
+} from "./lib/setup.ts";
 
 export { collectResults } from "./lib/collect.ts";
 // The sandbox shape `StepRunner` drives. Exported so a caller that builds one from a driver session
@@ -121,6 +130,7 @@ export {
 	withOwnedSandbox,
 	withOwnedShutdownOperation,
 } from "./lib/sandbox-owner.ts";
+export { HOST_VCPUS_PROBE } from "./lib/setup.ts";
 
 /**
  * The universal sandbox a provider's `sandbox.create` returns (computesdk's `Sandbox`). Derived from
@@ -439,6 +449,9 @@ const CREATE_RETRY_DELAY_MS = 2 * MIN;
  *  create promise must never be abandoned. */
 export const SUITE_CREATE_ATTEMPT_TIMEOUT_MS = 5 * MIN;
 
+/** Free-disk slack for filesystem metadata on a disk sized exactly at a suite's `minDiskGb`. */
+const FREE_DISK_ROUNDING_GB = 0.01;
+
 /**
  * Prefix on a creation-failure gap marker's reason. The single source of truth for BOTH sides of the
  * contract: {@link createSuiteSandbox} builds the marker reason from it, and bench-suite matches on it
@@ -668,7 +681,7 @@ export interface SuiteRunContext {
 	resultsDir: string;
 	/** The provider's exec transport capability — drives the per-step sync/detached choice. */
 	transport: ProviderTransport;
-	costEvidence?: ProviderCostEvidenceCapability;
+	costEvidence?: ProviderCostEvidenceCapability | undefined;
 	/** Port-native readiness plan supplied by the selected DriverModule composition root. When
 	 *  present, the harness enforces its policy budget and does not run the legacy generic exec poll. */
 	driverReadiness?: SuiteDriverReadinessPlan;
@@ -794,9 +807,11 @@ export interface DriverAllocation<Handle = unknown> {
 	readonly module: DriverModule<ProviderId, Handle>;
 	readonly driver: SandboxDriver<Handle>;
 	readonly request: Omit<CreateRequest, "deadlineMs">;
+	readonly costEvidence?: BoundCostEvidenceCapability | undefined;
 }
 
 export interface ExecuteSuiteOptions {
+	readonly preparation?: Omit<DriverCreateOptions, "signal">;
 	readonly allocation: DriverAllocation;
 	readonly runId: RunId;
 	readonly replicateIndex?: number;
@@ -829,7 +844,8 @@ export async function executeSuite(options: ExecuteSuiteOptions): Promise<void> 
 			: (timeoutMs ?? SUITE_CREATE_ATTEMPT_TIMEOUT_MS);
 	const session = await createSuiteSandboxFromPlan(
 		{
-			create: (signal) => driver.create({ ...request, deadlineMs }, { signal }),
+			create: (signal) =>
+				driver.create({ ...request, deadlineMs }, { ...options.preparation, signal }),
 			isRetryable: isRetryableDriverCreate,
 			destroy: (destroy, destroyOptions) => destroy(destroyOptions),
 		},
@@ -881,7 +897,7 @@ export async function executeSuite(options: ExecuteSuiteOptions): Promise<void> 
 				}
 				throw new Error("sandbox removal remains unconfirmed");
 			},
-			...(module.costEvidence === undefined ? {} : { costEvidence: module.costEvidence }),
+			costEvidence: allocation.costEvidence,
 		},
 		() => {
 			const managed = options.managed;
@@ -1002,22 +1018,14 @@ async function runSuiteWork(
 			});
 		}
 		if (suite.minDiskGb) {
-			// Measure free space where the disk-heavy suites actually write, not the sandbox root. The
-			// heavy PTS data (realworld clones/builds, pgbench cluster, fio test files, installed-tests)
-			// lives under the PTS data dir; on Blaxel a 40 GiB volume is mounted there while / stays a
-			// small RAM-overlay tmpfs, so gating on `/` would wrongly skip suites the volume has room for.
-			// The dir exists on every baked-image provider (on the root fs → identical to `/`) and on
-			// Blaxel (the mount); it's absent only pre-PTS on a stock gVisor root (Modal), where the `/`
-			// fallback preserves today's behavior.
-			const df = await runner.run(
-				"check free disk",
-				'd=/var/lib/phoronix-test-suite; [ -d "$d" ] || d=/; df -Pk "$d" | awk \'NR==2 {print $4}\'',
-				MIN,
-			);
+			const df = await runner.run("check free disk", PTS_FREE_DISK_KB, MIN);
 			// Treat non-numeric df output as 0 free (skip) — a NaN comparison would silently pass the check.
 			const freeKb = Number.parseInt((df.stdout || "").trim(), 10);
 			const freeGb = Number.isNaN(freeKb) ? 0 : freeKb / 1024 / 1024;
-			if (freeGb < suite.minDiskGb) {
+			// A disk provisioned at exactly minDiskGb reports a few KiB less free once its filesystem is
+			// mounted (daytona-container's 10 GiB disk: 9.99995 GiB), which skipped a suite that fits.
+			// Allow that metadata rounding, nothing more.
+			if (freeGb < suite.minDiskGb - FREE_DISK_ROUNDING_GB) {
 				const reason = `Insufficient disk: ${freeGb.toFixed(1)} GiB free, suite needs ${suite.minDiskGb} GiB`;
 				console.log(`SKIPPED ${providerName}/${suiteName}: ${reason}`);
 				writeGapMarker(resultsDir, providerName, suiteName, "skipped", reason, {

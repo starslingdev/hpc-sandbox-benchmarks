@@ -19,6 +19,7 @@ import type {
 	MetricFigureModel,
 	PipelineSuite,
 	RealworldFigureModel,
+	ValueScatter,
 } from "@sandbox-benchmarks/figures";
 import {
 	buildComparisonChartModel,
@@ -30,11 +31,16 @@ import {
 	FIGURE_WIDTH,
 	metricChartHtml,
 	pipelineChartHtml,
+	valueScatterHtml,
 } from "@sandbox-benchmarks/figures";
 import type { Run } from "@sandbox-benchmarks/schema";
 import { METRIC_CATALOG, PROVIDERS, SUITES } from "@sandbox-benchmarks/schema";
 import type { Leaderboard, LeaderboardFigure, LeaderboardMetricFigure } from "./leaderboard.ts";
-import { buildLeaderboard, FIGURE_DIMENSION } from "./leaderboard.ts";
+import {
+	buildLeaderboard,
+	FIGURE_DIMENSION,
+	PIPELINE_COST_FIGURE_DIMENSION,
+} from "./leaderboard.ts";
 import type { LeaderboardDataset } from "./leaderboard-datasets.ts";
 
 /**
@@ -175,7 +181,7 @@ export function metricFigureModelOf(
 		for (const metricId of suite.metrics) suiteOf.set(metricId, suiteId);
 	}
 	const metrics: MetricFigure[] = board.dimensions
-		.filter((dimension) => dimension.dimension !== FIGURE_DIMENSION)
+		.filter(({ dimension }) => dimension !== FIGURE_DIMENSION && dimension !== "economics")
 		.flatMap((dimension) =>
 			dimension.metrics
 				.filter(({ rows }) => rows.length >= 2)
@@ -223,20 +229,87 @@ export function metricFigureModelOf(
 					};
 				}),
 		);
-	return { metrics, providers };
+	const valueScatter = pipelineValueScatter(board, validated);
+	return {
+		metrics: [...metrics, ...pipelineCostFigures(board, validated)],
+		providers,
+		...(valueScatter ? { valueScatter } : {}),
+	};
+}
+
+/** The economics headline: each environment's three-pipeline total, for those with all three. */
+function pipelineValueScatter(board: Leaderboard, validated: ReadonlySet<string>) {
+	const totals = new Map<string, ValueScatter["points"][number] & { n: number }>();
+	for (const { rows } of board.pipelineCost) {
+		for (const row of rows) {
+			const t = totals.get(row.providerId);
+			totals.set(row.providerId, {
+				provider: row.providerId,
+				label: row.displayName,
+				costUsd: (t?.costUsd ?? 0) + row.value,
+				seconds: (t?.seconds ?? 0) + row.seconds,
+				billed: (t?.billed ?? true) && row.billed,
+				n: (t?.n ?? 0) + 1,
+			});
+		}
+	}
+	const points = [...totals.values()]
+		.filter((t) => validated.has(t.provider) && t.n === board.pipelineCost.length)
+		.map(({ n: _n, ...point }) => point);
+	const label = "Cost vs. time: all three pipelines";
+	return points.length < 2 ? undefined : { id: "pipeline-cost-value", label, points };
+}
+
+/** One chart per realworld suite: each bar a provider's cost per pipeline run, billed or estimated. */
+function pipelineCostFigures(board: Leaderboard, validated: ReadonlySet<string>): MetricFigure[] {
+	return board.pipelineCost.flatMap(({ suite, suiteName, rows }): MetricFigure[] => {
+		const charted = rows.filter((row) => validated.has(row.providerId));
+		if (charted.length === 0) return [];
+		return [
+			{
+				id: pipelineCostFigureId(suite),
+				label: `Cost per ${suiteName} pipeline run`,
+				dimension: PIPELINE_COST_FIGURE_DIMENSION,
+				unit: "USD",
+				direction: "LIB",
+				headline: false,
+				derived: false,
+				measured: true,
+				rows: charted.map((row, index) => ({
+					provider: row.providerId,
+					value: row.value,
+					lo: row.lo,
+					hi: row.hi,
+					rank: index + 1,
+					n: row.sandboxes,
+					sandboxes: row.sandboxes,
+					badge: row.billed ? "billed" : "estimated",
+				})),
+				unmeasured: [],
+			},
+		];
+	});
+}
+
+/** A cost chart's id, and so its file name: a prefix no suite or catalog metric id carries. */
+export function pipelineCostFigureId(suiteId: string): string {
+	return `pipeline-cost-${suiteId}`;
 }
 
 /** The metric figures the Markdown links, in the board's dimension and metric order. */
 export function leaderboardMetricFigures(model: MetricFigureModel): LeaderboardMetricFigure[] {
-	return model.metrics.map((metric) => ({
+	// The value scatter last, so each metric figure keeps its model index; it headlines economics.
+	const { valueScatter: v } = model;
+	const scatter = v && { ...v, dimension: PIPELINE_COST_FIGURE_DIMENSION, headline: true };
+	return [...model.metrics, ...(scatter ? [scatter] : [])].map((metric) => ({
 		metricId: metric.id,
 		label: metric.label,
 		dimension: metric.dimension,
 		headline: metric.headline,
 		file: metricFigureFile(metric.id),
 		width: FIGURE_WIDTH,
-		charted: metric.rows.length,
-		unmeasured: metric.unmeasured.length,
+		charted: "rows" in metric ? metric.rows.length : metric.points.length,
+		unmeasured: "unmeasured" in metric ? metric.unmeasured.length : 0,
 	}));
 }
 
@@ -248,6 +321,14 @@ export function leaderboardMetricFigures(model: MetricFigureModel): LeaderboardM
  * the retained count is what the run actually has.
  */
 export function metricFigureNote(figure: MetricFigure): string {
+	if (figure.measured === true) {
+		return (
+			"Bar: median cost of one pipeline run. Line: lowest to highest sandbox. Label: **billed** is the " +
+			"provider's own bill rate × pipeline time; **estimated** is the published prices × pipeline " +
+			"time. Not ranked. " +
+			"The scale is this chart's own."
+		);
+	}
 	const range = (values: number[]): string => {
 		const low = Math.min(...values);
 		const high = Math.max(...values);
@@ -329,7 +410,14 @@ export function renderLeaderboardFigureHtml(
 			),
 		),
 	}));
-	return [...suites, ...metrics];
+	const note =
+		"Bottom left is best: faster and cheaper. Each dot is one environment's three-pipeline total: " +
+		"one run each of Mastra, Better-Auth and OpenClaw, medians added up. Environments missing a " +
+		"pipeline are left out.";
+	const v = model.valueScatter;
+	const figure = metricFigures.at(-1) as LeaderboardMetricFigure; // the scatter comes last
+	const scatter = v ? [{ figure, html: valueScatterHtml(v, model.providers, note) }] : [];
+	return [...suites, ...metrics, ...scatter];
 }
 
 /**

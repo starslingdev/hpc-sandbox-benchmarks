@@ -45,6 +45,8 @@ export interface MetricChartBar {
 	readonly interval: { readonly lo: number; readonly hi: number; readonly clipped: boolean } | null;
 	/** True on every row the board ranked first. */
 	readonly best: boolean;
+	/** The row's own label, if it names one. */
+	readonly badge?: string;
 	readonly rank: number;
 }
 
@@ -99,14 +101,19 @@ export function buildMetricChartModel(
 	note: string,
 ): MetricChartModel {
 	const providerById = new Map(model.providers.map((p) => [p.id, p]));
+	// A measured bill is not a ranking: no badge, even on the cheapest bar.
+	const measured = figure.measured === true;
 	// The chart's own maximum: the widest interval bound, capped at WHISKER_OVERRUN × the largest
-	// value so one wide interval cannot shrink every bar. 0 for an all-zero metric keeps the
-	// fractions finite.
+	// value so one wide interval cannot shrink every bar. A measured bill's whisker is not an
+	// estimate but the highest bill actually paid, so it is never cut. 0 for an all-zero metric
+	// keeps the fractions finite.
 	const largestValue = Math.max(0, ...figure.rows.map((row) => row.value));
 	const largestBound = Math.max(0, ...figure.rows.map((row) => row.hi));
-	const scaleMax = Math.min(largestBound, (largestValue * (100 + WHISKER_OVERRUN_PERCENT)) / 100);
+	const scaleMax = measured
+		? largestBound
+		: Math.min(largestBound, (largestValue * (100 + WHISKER_OVERRUN_PERCENT)) / 100);
 	const fraction = (value: number): number => (scaleMax > 0 ? clamp01(value / scaleMax) : 0);
-	const bestRank = figure.rows[0]?.rank;
+	const bestRank = measured ? undefined : figure.rows[0]?.rank;
 	const better = figure.direction === "HIB" ? "higher is better" : "lower is better";
 	const environments = `${figure.rows.length} environment${figure.rows.length === 1 ? "" : "s"}`;
 	const bars = figure.rows.map((row): MetricChartBar => {
@@ -124,6 +131,7 @@ export function buildMetricChartModel(
 			scaleFraction: fraction(row.value),
 			interval,
 			best: row.rank === bestRank,
+			...(row.badge ? { badge: row.badge } : {}),
 			rank: row.rank,
 		};
 	});
@@ -136,16 +144,25 @@ export function buildMetricChartModel(
 		metricId: figure.id,
 		dimension: figure.dimension,
 		title: figure.label,
-		summary: `${figure.dimension} · ${figure.unit} · ${better} · ${environments}${figure.headline ? " · headline" : ""}`,
+		summary: measured
+			? `${figure.dimension} · ${figure.unit} · billed or estimated · not ranked · ${environments}`
+			: `${figure.dimension} · ${figure.unit} · ${better} · ${environments}${figure.headline ? " · headline" : ""}`,
 		note,
-		legend: [
-			{
-				label: singleObservations ? "retained value" : "median across sandboxes",
-				color: METRIC_BAR_COLOR,
-			},
-			...(anyInterval ? [{ label: "95% interval", color: METRIC_WHISKER_COLOR }] : []),
-		],
-		legendNote: `sorted best first${anyClipped ? " · interval cut at chart edge" : ""}`,
+		legend: measured
+			? [
+					{ label: "median cost per run", color: METRIC_BAR_COLOR },
+					...(anyInterval
+						? [{ label: "lowest to highest sandbox", color: METRIC_WHISKER_COLOR }]
+						: []),
+				]
+			: [
+					{
+						label: singleObservations ? "retained value" : "median across sandboxes",
+						color: METRIC_BAR_COLOR,
+					},
+					...(anyInterval ? [{ label: "95% interval", color: METRIC_WHISKER_COLOR }] : []),
+				],
+		legendNote: `${measured ? "sorted cheapest first · not a ranking" : "sorted best first"}${anyClipped ? " · interval cut at chart edge" : ""}`,
 		bars,
 		unmeasured: figure.unmeasured.map((row) => ({
 			...presentation(requireProvider(providerById, row.provider)),

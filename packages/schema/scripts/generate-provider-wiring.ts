@@ -500,14 +500,13 @@ export function renderDriversProvenance(root = REPO_ROOT): Map<string, string> {
 		["E2B", REGISTRY.e2b.sdkPackage, catalogVersion(catalog, REGISTRY.e2b.sdkPackage)],
 		[
 			"MODAL",
-			REGISTRY["modal-vm"].sdkPackage,
-			catalogVersion(catalog, REGISTRY["modal-vm"].sdkPackage),
+			REGISTRY["modal-vm-burst"].sdkPackage,
+			catalogVersion(catalog, REGISTRY["modal-vm-burst"].sdkPackage),
 		],
 		// Cost-evidence consumers retain their explicit native-SDK provenance alias.
 		["MODAL_NATIVE", "modal", catalogVersion(catalog, "modal")],
 		["TAMA", "tama CLI", tamaCliVersion(root)],
 		["NOVITA", "novita-sandbox", catalogVersion(catalog, "novita-sandbox")],
-		["RUNLOOP", "@runloop/api-client", catalogVersion(catalog, "@runloop/api-client")],
 		["DAYTONA", "@daytona/sdk", catalogVersion(catalog, "@daytona/sdk")],
 		["VERCEL", "@vercel/sandbox", catalogVersion(catalog, "@vercel/sandbox")],
 		["BLAXEL", REGISTRY.blaxel.sdkPackage, catalogVersion(catalog, REGISTRY.blaxel.sdkPackage)],
@@ -517,6 +516,15 @@ export function renderDriversProvenance(root = REPO_ROOT): Map<string, string> {
 		["BOAT", REGISTRY.boat.sdkPackage, catalogVersion(catalog, REGISTRY.boat.sdkPackage)],
 		["FREESTYLE", "freestyle", catalogVersion(catalog, "freestyle")],
 		["BREZEL", REGISTRY.brezel.sdkPackage, catalogVersion(catalog, REGISTRY.brezel.sdkPackage)],
+		// No client library covers MicroVMs yet; the adapter targets the documented v2 REST API.
+		["DIGITALOCEAN", REGISTRY.digitalocean.sdkPackage, "v2"],
+		["BASETEN", REGISTRY.baseten.sdkPackage, catalogVersion(catalog, REGISTRY.baseten.sdkPackage)],
+		[
+			"CREATEOS",
+			REGISTRY.createos.sdkPackage,
+			catalogVersion(catalog, REGISTRY.createos.sdkPackage),
+		],
+		["TANGLE", REGISTRY.tangle.sdkPackage, catalogVersion(catalog, REGISTRY.tangle.sdkPackage)],
 	] as const;
 	const packages = new Set(
 		driverFleetProjection(root).moduleIds.map((id) => driverModuleLocation(id).directory),

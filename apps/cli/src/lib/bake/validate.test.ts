@@ -6,15 +6,25 @@ import { baseImageUse, candidateCreateOptions, candidateResolvedArtifact } from 
 const refs: CandidateRefs = {
 	freestyleSnapshotCandidate: "sh-freestyle-candidate",
 	e2bTemplateCandidate: "tc-v1-candidate",
-	daytonaSnapshotCandidate: "snap-v1-candidate",
+	daytonaVmSnapshotCandidate: {
+		"daytona-vm-zen5": "snap-v1-zen5-candidate",
+		"daytona-vm-zen5-burst": "snap-v1-zen5-burst-candidate",
+		"daytona-vm-arm": "snap-v1-arm-candidate",
+		"daytona-vm-arm-burst": "snap-v1-arm-burst-candidate",
+	},
 	daytonaContainerSnapshotCandidate: "snap-v1-container-candidate",
 	// Distinct from the e2b value so the novita case fails if it ever reads the e2b field.
 	novitaTemplateCandidate: "tc-v1-novita-candidate",
-	runloopBlueprintCandidate: "tc-v1-runloop-candidate",
 	blaxelImageCandidate: "tc-v1-candidate",
+	basetenImageCandidate: "tc-v1-baseten-candidate",
 	toolchainImageCandidate: "ghcr.io/o/tc:v1-candidate",
 	vercelImageCandidate: "sandbox-benchmarks-toolchain-vercel:v1-candidate",
-	daytonaVmTarget: "us-west-2",
+	daytonaVmTarget: {
+		"daytona-vm-zen5": "us-east-ash-1",
+		"daytona-vm-zen5-burst": "us-east-ash-1",
+		"daytona-vm-arm": "us-east-iad-1",
+		"daytona-vm-arm-burst": "us-east-iad-1",
+	},
 	daytonaContainerTarget: "us-west-2",
 };
 
@@ -33,13 +43,6 @@ describe("candidateCreateOptions", () => {
 		expect(candidateCreateOptions("e2b", refs)).toEqual({ snapshotId: "tc-v1-candidate" });
 	});
 
-	it("points daytona-vm at its candidate snapshot + region target", () => {
-		expect(candidateCreateOptions("daytona-vm", refs)).toEqual({
-			snapshotId: "snap-v1-candidate",
-			target: "us-west-2",
-		});
-	});
-
 	it("points daytona-container at its own candidate snapshot + region target", () => {
 		expect(candidateCreateOptions("daytona-container", refs)).toEqual({
 			snapshotId: "snap-v1-container-candidate",
@@ -47,21 +50,20 @@ describe("candidateCreateOptions", () => {
 		});
 	});
 
-	it("omits the daytona-vm target when the region has none (account default)", () => {
-		expect(candidateCreateOptions("daytona-vm", { ...refs, daytonaVmTarget: undefined })).toEqual({
-			snapshotId: "snap-v1-candidate",
+	it("boots each daytona-vm variant from its own image in its own region", () => {
+		expect(candidateCreateOptions("daytona-vm-zen5", refs)).toEqual({
+			snapshotId: "snap-v1-zen5-candidate",
+			target: "us-east-ash-1",
+		});
+		expect(candidateCreateOptions("daytona-vm-arm-burst", refs)).toEqual({
+			snapshotId: "snap-v1-arm-burst-candidate",
+			target: "us-east-iad-1",
 		});
 	});
 
 	it("points novita at its candidate template via snapshotId (e2b mapping, Novita's control plane)", () => {
 		expect(candidateCreateOptions("novita", refs)).toEqual({
 			snapshotId: "tc-v1-novita-candidate",
-		});
-	});
-
-	it("points Runloop at its candidate Blueprint by name", () => {
-		expect(candidateCreateOptions("runloop", refs)).toEqual({
-			blueprint_name: "tc-v1-runloop-candidate",
 		});
 	});
 
@@ -75,6 +77,16 @@ describe("candidateCreateOptions", () => {
 		});
 	});
 
+	it("points Baseten at its versioned candidate team image", () => {
+		expect(candidateResolvedArtifact("baseten", refs)).toEqual({
+			kind: "baked",
+			ref: refs.basetenImageCandidate,
+		});
+		expect(candidateCreateOptions("baseten", refs)).toEqual({
+			image: `${refs.basetenImageCandidate}:latest`,
+		});
+	});
+
 	it("points modal-gvisor at the candidate image via templateId", () => {
 		expect(candidateCreateOptions("modal-gvisor", refs)).toEqual({
 			templateId: "ghcr.io/o/tc:v1-candidate",
@@ -85,7 +97,7 @@ describe("candidateCreateOptions", () => {
 		// candidateCreateOptions returns only the candidate override; the vm_runtime flag lives in the
 		// adapter's base createOptions and is preserved by validate-run.ts's spread, so it isn't repeated
 		// here (matching modal-gvisor).
-		expect(candidateCreateOptions("modal-vm", refs)).toEqual({
+		expect(candidateCreateOptions("modal-vm-burst", refs)).toEqual({
 			templateId: "ghcr.io/o/tc:v1-candidate",
 		});
 	});

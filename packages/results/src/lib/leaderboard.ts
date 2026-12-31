@@ -58,6 +58,11 @@ import type {
 	PooledDataset,
 } from "./leaderboard-datasets.ts";
 import { combineLeaderboardDatasets } from "./leaderboard-datasets.ts";
+import type { MeasuredCostProvider, MeasuredCostTally } from "./measured-cost.ts";
+import { buildMeasuredCost } from "./measured-cost.ts";
+import type { PipelineCostSuite } from "./pipeline-cost.ts";
+import { buildPipelineCost } from "./pipeline-cost.ts";
+import { MEMORY_TOLERANCE } from "./specs.ts";
 
 /**
  * The repository the published leaderboard lives in — the base for every provenance link in the header.
@@ -121,6 +126,10 @@ export const FIGURE_DIMENSION: Dimension = "realworld";
  * gate matching a string nothing emits — silently passing the exact condition it exists to refuse.
  */
 export const POOLED_BOARD_HEADING = "Combined dataset analysis";
+
+/** The `dimension` a cost-per-pipeline-run chart carries: not a catalog Dimension, though the
+ *  charts sit in the `economics` section beside its cost table. */
+export const PIPELINE_COST_FIGURE_DIMENSION = "cost per pipeline run";
 
 /**
  * One rendered suite chart the Markdown embeds — what the renderer needs in order to link a figure
@@ -372,6 +381,13 @@ interface LeaderboardFields {
 	 * never-dispatched providers).
 	 */
 	absentProviders: AbsentProvider[];
+	/**
+	 * Provider-reported billed cost per sandbox, from the Run's `costEvidence`. Shown in `economics`
+	 * but never ranked: catalog economics price the reservation, this is the bill for actual use.
+	 */
+	measuredCost: MeasuredCostProvider[];
+	/** Median cost per realworld pipeline run per provider, billed or estimated. */
+	pipelineCost: PipelineCostSuite[];
 }
 
 /**
@@ -834,6 +850,7 @@ export function buildLeaderboard(
 		}
 	}
 
+	const measuredCost = buildMeasuredCost(run.providers);
 	const fields: LeaderboardFields = {
 		runId: run.runId,
 		...(run.experiment?.partial ? { partial: run.experiment.partial } : {}),
@@ -863,6 +880,8 @@ export function buildLeaderboard(
 				: [],
 		),
 		coverageGaps: coverageGapsOf(run),
+		measuredCost,
+		pipelineCost: buildPipelineCost(run.providers, run.targetSpec),
 	};
 	// One arm or the other, never a spread that could produce neither: a board with pooling notes
 	// and no sources to attribute them to is now unconstructable rather than merely unintended.
@@ -1055,7 +1074,11 @@ function metricFigureImage(figure: LeaderboardMetricFigure): string {
 	const environments = `${figure.charted} environment${figure.charted === 1 ? "" : "s"}`;
 	const disclosed = figure.unmeasured === 0 ? "" : `, ${figure.unmeasured} disclosed as unmeasured`;
 	const alt = escapeAttribute(
-		`${figure.label}: ${environments} ranked best-first${disclosed}, with 95% intervals`,
+		figure.dimension === PIPELINE_COST_FIGURE_DIMENSION && figure.headline
+			? `${figure.label}: three-pipeline total cost against time for ${environments}, log scales, bottom left is faster and cheaper, solid dots billed and hollow dots estimated`
+			: figure.dimension === PIPELINE_COST_FIGURE_DIMENSION
+				? `${figure.label}: median USD for ${environments}, each labelled billed or estimated, lowest first, not ranked, with a line from the lowest to the highest sandbox`
+				: `${figure.label}: ${environments} ranked best-first${disclosed}, with 95% intervals`,
 	);
 	return `<img src="${escapeAttribute(figure.file)}" width="${figure.width}" alt="${alt}">`;
 }
@@ -1166,6 +1189,13 @@ function coverageSummary(gaps: CoverageGap[]): string {
 	return `${gaps.length} uncovered result${gaps.length === 1 ? "" : "s"} across ${byProvider.size} provider${byProvider.size === 1 ? "" : "s"} (${parts.join(", ")}). A gap is a missing result — the provider **failing to cover** that workload — never a tie or a zero.`;
 }
 
+/** A below-target RAM reading on a balloon-backed VM (Modal's) is its boot size, not a ceiling. */
+function elasticMemoryNote(observed: ObservedSpecs, target: TargetSpec): string {
+	if (observed.memoryGb === undefined) return "";
+	if (observed.memoryGb >= target.memoryGb * (1 - MEMORY_TOLERANCE)) return "";
+	return " The RAM figure is guest memory when probed: on a balloon-backed VM it can grow on demand toward the provider's limit, so it is a starting size, not a ceiling.";
+}
+
 /** Compact requested/observed allocation description, omitting fields probes could not see. */
 function formatSpec(spec: TargetSpec | ObservedSpecs): string {
 	const parts = [
@@ -1216,6 +1246,129 @@ function rosterSection(roster: readonly ProviderRosterEntry[]): string[] {
 	return lines;
 }
 
+/** The phrase a reader gets for an evidence source, so the table never prints a raw enum. */
+const MEASURED_COST_SOURCE: Record<MeasuredCostTally["sources"][number], string> = {
+	provider_reported: "provider-reported",
+	calculated_from_provider_usage: "calculated from provider usage",
+};
+
+/** The cells every measured-cost row shares: coverage, an amount with its currency, unmeasured. */
+function measuredCostCells(tally: MeasuredCostTally, currency: string | null) {
+	// An amount always carries its currency, so a non-USD bill can never read as dollars.
+	const money = (amount: number | null) =>
+		amount !== null && currency !== null ? `${formatValue(amount)} ${currency}` : "—";
+	return {
+		coverage: `${tally.amounts.length} of ${tally.expected}`,
+		median:
+			currency === null && tally.amounts.length > 0 ? "mixed currencies" : money(tally.median),
+		total: money(tally.total),
+		unmeasured:
+			tally.unmeasured.length === 0
+				? "—"
+				: tally.unmeasured.map(({ reason, count }) => `${count} × \`${reason}\``).join(", "),
+	};
+}
+
+/**
+ * The economics section: one cost-per-pipeline-run chart per realworld suite, with their table and
+ * the provider bills folded beneath. Not ranked.
+ */
+function costSection(board: Leaderboard, figures: readonly LeaderboardMetricFigure[]): string[] {
+	if (board.pipelineCost.length === 0 && board.measuredCost.length === 0) return [];
+	const lines: string[] = [
+		"## economics",
+		"",
+		"What one run of each realworld pipeline costs, in USD. Lower is better. Not ranked: the two",
+		"kinds of cost are not directly comparable.",
+		"",
+		"The first chart plots each environment's three-pipeline total: cost against time, bottom left",
+		"best. The three after it show each pipeline's cost per run, the median across sandboxes.",
+		"",
+		"- **Billed**: the provider's own bill rate × pipeline time: each sandbox's bill × its timed",
+		"  seconds ÷ its billed seconds.",
+		"- **Estimated**: the provider's published prices × pipeline time.",
+		"",
+		"Both price the pipeline's timed steps alone. A sandbox's whole bill also covers boot, setup",
+		"and an untimed warm-up of each task; it is under provider bills.",
+		"",
+		// The value scatter (the headline) first, then one chart per pipeline.
+		...[...figures]
+			.sort((a, b) => Number(b.headline) - Number(a.headline))
+			.flatMap((figure) => [metricFigureImage(figure), ""]),
+		"<details>",
+		"<summary>Cost per run table and provider bills</summary>",
+		"",
+	];
+	if (board.pipelineCost.length > 0) {
+		lines.push(
+			"| Pipeline | Provider | Cost | Median USD per run | Lowest – highest | Sandboxes |",
+			"| --- | --- | --- | ---: | ---: | ---: |",
+			...board.pipelineCost.flatMap(({ suiteName, rows }) =>
+				rows.map((row) => {
+					const basis = row.billed ? "**Billed**" : row.basis;
+					const range = row.lo === row.hi ? "—" : `${formatValue(row.lo)} – ${formatValue(row.hi)}`;
+					return `| ${suiteName} | ${row.displayName} | ${basis} | ${formatValue(row.value)} | ${range} | ${row.sandboxes} |`;
+				}),
+			),
+			"",
+		);
+	}
+	const providers = board.measuredCost;
+	if (providers.length === 0) return [...lines, "</details>", ""];
+	lines.push(
+		"#### Provider bills",
+		"",
+		"What each provider's billing API charged for each whole sandbox (boot, setup and untimed",
+		"warm-ups included), read after the sandbox was deleted.",
+		"A sandbox with no bill shows why; it never counts as zero. A total appears only when every",
+		"sandbox was billed.",
+		"",
+		"| Provider | Billed sandboxes | Total billed (USD) | No bill (reason) |",
+		"| --- | ---: | ---: | --- |",
+		...providers.map((provider) => {
+			const cells = measuredCostCells(provider, provider.currency);
+			return `| ${provider.displayName} | ${cells.coverage} | ${cells.total} | ${cells.unmeasured} |`;
+		}),
+		"",
+	);
+	// Per-suite figures only for providers that measured something: a provider with no observed
+	// sandbox has nothing to show per suite, and its summary row already says why.
+	const measured = providers.filter((provider) => provider.amounts.length > 0);
+	if (measured.length === 0) return [...lines, "</details>", ""];
+	lines.push(
+		"#### Provider bills per suite",
+		"",
+		"Median and lowest – highest bill across the suite's billed sandboxes. A total appears only when",
+		"every sandbox in the suite was billed.",
+		"",
+		"| Provider | Suite | Median bill | Lowest – highest | Billed sandboxes | Suite total | No bill (reason) | Source |",
+		"| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+	);
+	for (const provider of measured) {
+		for (const suite of provider.suites) {
+			const cells = measuredCostCells(suite, provider.currency);
+			const low = suite.amounts[0];
+			const high = suite.amounts.at(-1);
+			const range =
+				provider.currency !== null &&
+				low !== undefined &&
+				high !== undefined &&
+				suite.amounts.length > 1
+					? `${formatValue(low)} – ${formatValue(high)}`
+					: "—";
+			const source =
+				suite.sources.length === 0
+					? "—"
+					: suite.sources.map((source) => MEASURED_COST_SOURCE[source]).join(", ");
+			lines.push(
+				`| ${provider.displayName} | ${suite.suite} | ${cells.median} | ${range} | ${cells.coverage} | ${cells.total} | ${cells.unmeasured} | ${source} |`,
+			);
+		}
+	}
+	lines.push("", "</details>", "");
+	return lines;
+}
+
 /**
  * Render a {@link Leaderboard} as a Markdown document — the committed comparison surface.
  *
@@ -1237,13 +1390,22 @@ function rosterSection(roster: readonly ProviderRosterEntry[]): string[] {
  * one collapse idiom rather than two.
  */
 export function renderLeaderboardMarkdown(
-	board: Leaderboard,
+	ranked: Leaderboard,
 	figures: readonly LeaderboardFigure[],
 	metricFigures: readonly LeaderboardMetricFigure[] = [],
 ): string {
+	// Economics renders as cost per realworld run (costSection), never as a ranked price table.
+	const board = {
+		...ranked,
+		dimensions: ranked.dimensions.filter(({ dimension }) => dimension !== "economics"),
+	};
 	// Each synthetic dimension embeds its own charts: the headline's above the collapse, the rest
 	// beside their tables. Keyed once here so the loop below can ask per dimension and per metric.
 	const metricFigureById = new Map(metricFigures.map((figure) => [figure.metricId, figure]));
+	const cost = costSection(
+		board,
+		metricFigures.filter((figure) => figure.dimension === PIPELINE_COST_FIGURE_DIMENSION),
+	);
 	// Render the board's OWN target, not the global constant, so the header can never claim the pinned
 	// spec while the comparability warnings below report another one.
 	const spec = formatSpec(board.targetSpec);
@@ -1368,7 +1530,7 @@ export function renderLeaderboardMarkdown(
 	}
 	for (const caveat of board.comparabilityCaveats) {
 		lines.push(
-			`> **Comparability warning:** ${caveat.displayName}'s observed compute did not match the requested CPU/RAM target; its observed allocation was **${formatSpec(caveat.observedSpecs)}**. Its measured ranks are not like-for-like with compute-matched providers.`,
+			`> **Comparability warning:** ${caveat.displayName}'s observed compute did not match the requested CPU/RAM target; its observed allocation was **${formatSpec(caveat.observedSpecs)}**. Its measured ranks are not like-for-like with compute-matched providers.${elasticMemoryNote(caveat.observedSpecs, board.targetSpec)}`,
 			"",
 		);
 	}
@@ -1439,6 +1601,7 @@ export function renderLeaderboardMarkdown(
 		}
 		if (collapsed) lines.push("</details>", "");
 	}
+	lines.push(...cost);
 
 	// Coverage gaps: summary first; full table + legends inside <details> so unfinished providers
 	// don't bury the rankings.

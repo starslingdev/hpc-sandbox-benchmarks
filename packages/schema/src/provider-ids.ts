@@ -7,14 +7,17 @@
  */
 export const PROVIDER_IDS = [
 	"e2b",
-	"daytona-vm",
+	"daytona-vm-zen5",
+	"daytona-vm-zen5-burst",
+	"daytona-vm-arm",
+	"daytona-vm-arm-burst",
 	"daytona-container",
 	"blaxel",
 	"microsandbox-cloud",
 	"modal-gvisor",
-	"modal-vm",
+	"modal-vm-fixed",
+	"modal-vm-burst",
 	"novita",
-	"runloop",
 	"namespace",
 	"vercel",
 	"runcloud",
@@ -22,6 +25,17 @@ export const PROVIDER_IDS = [
 	"boat",
 	"freestyle",
 	"brezel",
+	"digitalocean",
+	"baseten",
+	"createos",
+	"tangle",
 ] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+/**
+ * Providers removed from the registry whose evidence committed Run documents still carry. Those
+ * Runs stay published as historical snapshots, so their per-cell evidence must keep parsing; nothing
+ * can create a new cell for one.
+ */
+export const RETIRED_PROVIDER_IDS = ["runloop", "daytona-vm", "modal-vm"] as const;
